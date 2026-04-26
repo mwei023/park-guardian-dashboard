@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgis/postgis:latest
+    container_name: postgres
+    environment:
+      POSTGRES_PASSWORD: 23042003mwei
+      POSTGRES_DB: parksafe
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  tile38:
+    image: tile38/tile38:latest
+    container_name: tile38
+    ports:
+      - "9851:9851"
+    volumes:
+      - tile38_data:/data
+    restart: unless-stopped
+
+  mosquitto:
+    image: eclipse-mosquitto:latest
+    container_name: mosquitto
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  tile38_data:
+  

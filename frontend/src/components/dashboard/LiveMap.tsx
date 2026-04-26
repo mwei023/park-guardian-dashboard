@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polygon, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polygon, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useDashboard } from '@/contexts/DashboardContext';
 import { relativeTime } from '@/lib/timeUtils';
 import { PARK_BOUNDS } from '@/data/mockData';
+import { GeoData } from '@/data/geoData';
 
 function createVehicleIcon(status: string) {
   const cls = status === 'alert' ? 'vehicle-marker-alert' : status === 'warning' ? 'vehicle-marker-warning' : 'vehicle-marker-normal';
@@ -30,6 +31,89 @@ function MapUpdater({ focusedVehicleId }: { focusedVehicleId: string | null }) {
   return null;
 }
 
+// Component to render LineString features (routes and rivers)
+function GeoJsonLineLayer({ 
+  data, 
+  color, 
+  weight = 2, 
+  label 
+}: { 
+  data: any; 
+  color: string; 
+  weight?: number; 
+  label: string;
+}) {
+  if (!data?.features) return null;
+  
+  return (
+    <>
+      {data.features.map((feature: any, idx: number) => {
+        if (feature.geometry.type === 'LineString') {
+          const coords = feature.geometry.coordinates.map((c: number[]) => [c[1], c[0]] as [number, number]);
+          return (
+            <Polyline
+              key={`${label}-${idx}`}
+              positions={coords}
+              pathOptions={{ color, weight, opacity: 0.7 }}
+            >
+              <Popup>
+                <div className="text-xs font-mono">{label} {idx + 1}</div>
+              </Popup>
+            </Polyline>
+          );
+        }
+        return null;
+      })}
+    </>
+  );
+}
+
+// Component to render MultiPolygon features (river buffers)
+function GeoJsonPolygonLayer({ 
+  data, 
+  color, 
+  fillOpacity = 0.15, 
+  label 
+}: { 
+  data: any; 
+  color: string; 
+  fillOpacity?: number; 
+  label: string;
+}) {
+  if (!data?.features) return null;
+  
+  return (
+    <>
+      {data.features.map((feature: any, idx: number) => {
+        if (feature.geometry.type === 'MultiPolygon') {
+          return feature.geometry.coordinates.map((polygon: number[][][], polygonIdx: number) => {
+            const positions = polygon[0].map((c: number[]) => [c[1], c[0]] as [number, number]);
+            return (
+              <Polygon
+                key={`${label}-${idx}-${polygonIdx}`}
+                positions={positions}
+                pathOptions={{
+                  color,
+                  weight: 1,
+                  fillOpacity,
+                  dashArray: '4 2',
+                }}
+              >
+                <Popup>
+                  <div className="text-xs font-mono">
+                    {label} - {feature.properties?.name || `Feature ${idx + 1}`}
+                  </div>
+                </Popup>
+              </Polygon>
+            );
+          });
+        }
+        return null;
+      })}
+    </>
+  );
+}
+
 export function LiveMap() {
   const { vehicles, geofences, setSelectedVehicle, selectedVehicle, focusedVehicleId } = useDashboard();
 
@@ -45,6 +129,13 @@ export function LiveMap() {
           attribution='&copy; <a href="https://carto.com/">CARTO</a>'
           url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
         />
+        
+        {/* Geographic Features */}
+        <GeoJsonPolygonLayer data={GeoData.riverBuffer} color="#3b82f6" fillOpacity={0.12} label="River Buffer" />
+        <GeoJsonLineLayer data={GeoData.river} color="#06b6d4" weight={3} label="River" />
+        <GeoJsonLineLayer data={GeoData.majorRoutes} color="#f59e0b" weight={2} label="Major Routes" />
+        <GeoJsonLineLayer data={GeoData.minorRoutes} color="#8b5cf6" weight={1} label="Minor Routes" />
+        
         <MapUpdater focusedVehicleId={focusedVehicleId} />
 
         {geofences.map(gf => (
@@ -85,12 +176,19 @@ export function LiveMap() {
       </MapContainer>
 
       {/* Legend */}
-      <div className="absolute bottom-4 left-4 bg-card/90 backdrop-blur border border-border rounded-lg p-3 z-[1000]">
-        <div className="text-[10px] font-mono text-muted-foreground mb-2">STATUS</div>
-        <div className="space-y-1.5">
+      <div className="absolute bottom-4 left-4 bg-card/90 backdrop-blur border border-border rounded-lg p-3 z-[1000] max-w-xs">
+        <div className="text-[10px] font-mono text-muted-foreground mb-2">VEHICLE STATUS</div>
+        <div className="space-y-1.5 mb-3 pb-3 border-b border-border/50">
           <LegendItem color="bg-primary" label="Normal" />
           <LegendItem color="bg-warning" label="Warning" />
           <LegendItem color="bg-destructive" label="Alert" />
+        </div>
+        <div className="text-[10px] font-mono text-muted-foreground mb-2">GEOGRAPHIC FEATURES</div>
+        <div className="space-y-1.5">
+          <LegendLine color="#3b82f6" label="River Buffer" style="dashed" />
+          <LegendLine color="#06b6d4" label="River" />
+          <LegendLine color="#f59e0b" label="Major Routes" />
+          <LegendLine color="#8b5cf6" label="Minor Routes" />
         </div>
       </div>
 
