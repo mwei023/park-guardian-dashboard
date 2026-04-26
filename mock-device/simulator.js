@@ -4,16 +4,21 @@ const client = mqtt.connect('mqtt://localhost:1883');
 const vehicleId = 'TRK001';   // Must match one in your vehicles table
 
 // Start position (inside the park boundary)
-let lat = -1.2885;
-let lng = 36.8225;
+let lat = -1.5;   // Maasai Mara latitude
+let lng = 35.2;   // Maasai Mara longitude
 
 client.on('connect', () => {
   console.log('🚗 Mock device connected to MQTT');
   
-  setInterval(() => {
-    // Simple random walk
-    lat += (Math.random() - 0.5) * 0.0005;
-    lng += (Math.random() - 0.5) * 0.0005;
+  // Keep movement within park bounds
+setInterval(() => {
+  // Small random movement (stay within ~50km of center)
+  lat += (Math.random() - 0.5) * 0.01;
+  lng += (Math.random() - 0.5) * 0.01;
+  
+  // Clamp to park bounds
+  lat = Math.max(-1.9, Math.min(-1.0, lat));
+  lng = Math.max(35.0, Math.min(36.0, lng));
     
     const payload = JSON.stringify({
       lat,

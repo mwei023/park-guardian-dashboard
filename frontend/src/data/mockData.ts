@@ -1,17 +1,34 @@
 import { Vehicle, Alert, Geofence } from '@/types/dashboard';
 
-// Kruger National Park area coordinates
-const PARK_CENTER = { lat: -24.0, lng: 31.5 };
+// ✅ Maasai Mara National Reserve (Kenya) - consistent with backend
+const PARK_CENTER = { lat: -1.45, lng: 35.45 };
+
+// Park entrance and exit gates
+export interface ParkGate {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  type: 'entrance' | 'exit';
+  region: string;
+}
+
+export const parkGates: ParkGate[] = [
+  { id: 'G_SEKENANI', name: 'Sekenani Gate', lat: -1.80, lng: 35.30, type: 'entrance', region: 'South' },
+  { id: 'G_TALEK', name: 'Talek Gate', lat: -1.58, lng: 35.65, type: 'entrance', region: 'East' },
+  { id: 'G_OLOOLOLO', name: 'Oloololo Gate', lat: -1.95, lng: 35.45, type: 'exit', region: 'Southwest' },
+  { id: 'G_KEEKOROK', name: 'Keekorok Gate', lat: -1.22, lng: 35.90, type: 'entrance', region: 'Northeast' },
+];
 
 export const mockVehicles: Vehicle[] = [
-  { id: 'V001', name: 'Ranger Alpha', status: 'normal', lat: -24.01, lng: 31.49, speed: 35, heading: 90, lastUpdate: new Date().toISOString(), online: true, driver: 'John M.', type: 'Jeep' },
-  { id: 'V002', name: 'Patrol Bravo', status: 'normal', lat: -23.98, lng: 31.52, speed: 20, heading: 180, lastUpdate: new Date().toISOString(), online: true, driver: 'Sarah K.', type: 'Truck' },
-  { id: 'V003', name: 'Scout Charlie', status: 'warning', lat: -24.05, lng: 31.47, speed: 0, heading: 0, lastUpdate: new Date(Date.now() - 300000).toISOString(), online: true, driver: 'Mike R.', type: 'ATV' },
-  { id: 'V004', name: 'Unit Delta', status: 'normal', lat: -23.95, lng: 31.55, speed: 45, heading: 270, lastUpdate: new Date().toISOString(), online: true, driver: 'Lisa T.', type: 'Jeep' },
-  { id: 'V005', name: 'Rescue Echo', status: 'alert', lat: -24.08, lng: 31.51, speed: 0, heading: 45, lastUpdate: new Date().toISOString(), online: true, driver: 'David W.', type: 'Ambulance' },
-  { id: 'V006', name: 'Patrol Fox', status: 'normal', lat: -23.92, lng: 31.48, speed: 28, heading: 135, lastUpdate: new Date().toISOString(), online: false, driver: 'Emma S.', type: 'Jeep' },
-  { id: 'V007', name: 'Tracker Golf', status: 'normal', lat: -24.03, lng: 31.56, speed: 15, heading: 315, lastUpdate: new Date().toISOString(), online: true, driver: 'Chris L.', type: 'ATV' },
-  { id: 'V008', name: 'Supply Hotel', status: 'normal', lat: -23.96, lng: 31.44, speed: 40, heading: 60, lastUpdate: new Date(Date.now() - 600000).toISOString(), online: false, driver: 'Amy B.', type: 'Truck' },
+  { id: 'V001', name: 'Ranger Alpha', status: 'normal', lat: -1.51, lng: 35.19, speed: 35, heading: 90, lastUpdate: new Date().toISOString(), online: true, driver: 'John M.', type: 'Jeep' },
+  { id: 'V002', name: 'Patrol Bravo', status: 'normal', lat: -1.48, lng: 35.22, speed: 20, heading: 180, lastUpdate: new Date().toISOString(), online: true, driver: 'Sarah K.', type: 'Truck' },
+  { id: 'V003', name: 'Scout Charlie', status: 'warning', lat: -1.55, lng: 35.17, speed: 0, heading: 0, lastUpdate: new Date(Date.now() - 300000).toISOString(), online: true, driver: 'Mike R.', type: 'ATV' },
+  { id: 'V004', name: 'Unit Delta', status: 'normal', lat: -1.45, lng: 35.25, speed: 45, heading: 270, lastUpdate: new Date().toISOString(), online: true, driver: 'Lisa T.', type: 'Jeep' },
+  { id: 'V005', name: 'Rescue Echo', status: 'alert', lat: -1.58, lng: 35.21, speed: 0, heading: 45, lastUpdate: new Date().toISOString(), online: true, driver: 'David W.', type: 'Ambulance' },
+  { id: 'V006', name: 'Patrol Fox', status: 'normal', lat: -1.42, lng: 35.18, speed: 28, heading: 135, lastUpdate: new Date().toISOString(), online: false, driver: 'Emma S.', type: 'Jeep' },
+  { id: 'V007', name: 'Tracker Golf', status: 'normal', lat: -1.53, lng: 35.26, speed: 15, heading: 315, lastUpdate: new Date().toISOString(), online: true, driver: 'Chris L.', type: 'ATV' },
+  { id: 'V008', name: 'Supply Hotel', status: 'normal', lat: -1.46, lng: 35.14, speed: 40, heading: 60, lastUpdate: new Date(Date.now() - 600000).toISOString(), online: false, driver: 'Amy B.', type: 'Truck' },
 ];
 
 export const mockAlerts: Alert[] = [
@@ -25,15 +42,15 @@ export const mockAlerts: Alert[] = [
 export const mockGeofences: Geofence[] = [
   {
     id: 'G001', name: 'Northern Patrol Zone',
-    coordinates: [[-23.90, 31.42], [-23.90, 31.58], [-23.97, 31.58], [-23.97, 31.42]],
+    coordinates: [[-1.40, 35.12], [-1.40, 35.32], [-1.55, 35.32], [-1.55, 35.12]],
   },
   {
     id: 'G002', name: 'Southern Reserve',
-    coordinates: [[-24.03, 31.44], [-24.03, 31.54], [-24.10, 31.54], [-24.10, 31.44]],
+    coordinates: [[-1.53, 35.14], [-1.53, 35.28], [-1.70, 35.28], [-1.70, 35.14]],
   },
   {
     id: 'G003', name: 'Restricted Wildlife Area',
-    coordinates: [[-23.97, 31.48], [-23.97, 31.53], [-24.03, 31.53], [-24.03, 31.48]],
+    coordinates: [[-1.47, 35.18], [-1.47, 35.25], [-1.60, 35.25], [-1.60, 35.18]],
     color: '#ef4444',
   },
 ];

@@ -1,3 +1,4 @@
+// backend/src/index.ts
 import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
@@ -28,22 +29,26 @@ const tile38 = new Redis({
 
 const mqttClient = mqtt.connect(process.env.MQTT_BROKER || 'mqtt://localhost:1883');
 
-// ---------- Geofence polygon (Nairobi Arboretum example) ----------
-const PARK_BOUNDARY = {
-  type: 'Polygon',
-  coordinates: [[
-    [36.8219, -1.2921],
-    [36.8250, -1.2900],
-    [36.8240, -1.2850],
-    [36.8200, -1.2870],
-    [36.8219, -1.2921]
-  ]]
-};
+// ---------- Geofence polygon (Maasai Mara) ----------
+const PARK_BOUNDARY: [number, number][] = [
+  [35.0, -1.9], [36.0, -1.9], [36.0, -1.0], [35.0, -1.0], [35.0, -1.9]
+];
 
 // Store the fence in Tile38 using the SET command
 async function initGeofence() {
-  await tile38.call('SET', 'fences', 'park_boundary', 'OBJECT', JSON.stringify(PARK_BOUNDARY));
-  console.log('✅ Geofence stored in Tile38');
+  try {
+    // Proper GeoJSON Polygon format: coordinates is [[[lng,lat], ...]]
+    const geojson = {
+      type: 'Polygon' as const,
+      coordinates: [PARK_BOUNDARY]  // PARK_BOUNDARY is already [[lng,lat], ...]
+    };
+    
+    await tile38.call('SET', 'fences', 'park_boundary', 'OBJECT', JSON.stringify(geojson));
+    console.log('✅ Geofence stored in Tile38');
+  } catch (err: unknown) {
+    const error = err instanceof Error ? err.message : String(err);
+    console.warn('⚠️ Geofence init warning:', error);
+  }
 }
 initGeofence().catch(console.error);
 
@@ -53,7 +58,10 @@ async function isInsideGeofence(lng: number, lat: number): Promise<boolean> {
   const result = await tile38.call('WITHIN', 'fences', 'POINT', lng, lat);
   // Result is an array of matching objects. If the fence ID is in the result, it's inside.
   if (Array.isArray(result)) {
-    return result.some((item: any) => item.object === 'park_boundary');
+    return result.some((item: unknown) => {
+      const obj = item as Record<string, unknown>;
+      return obj.object === 'park_boundary';
+    });
   }
   return false;
 }

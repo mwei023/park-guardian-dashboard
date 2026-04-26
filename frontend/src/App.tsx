@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polygon } from 'react-leaflet';
-import { Icon } from 'leaflet';
+import { Icon, LatLngTuple } from 'leaflet';
 import io from 'socket.io-client';
 import 'leaflet/dist/leaflet.css';
 
@@ -15,12 +15,12 @@ const defaultIcon = new Icon({
   iconAnchor: [12, 41]
 });
 
-const PARK_BOUNDARY = [
-  [36.8219, -1.2921],
-  [36.8250, -1.2900],
-  [36.8240, -1.2850],
-  [36.8200, -1.2870],
-  [36.8219, -1.2921]
+const PARK_BOUNDARY: LatLngTuple[] = [
+  [-1.0, 35.0],     // NW corner
+  [-1.0, 36.0],     // NE corner
+  [-1.9, 36.0],     // SE corner
+  [-1.9, 35.0],     // SW corner
+  [-1.0, 35.0]      // Close polygon
 ];
 
 interface Vehicle {
@@ -38,14 +38,16 @@ interface Alert {
   timestamp: string;
 }
 
-const socket = io('http://localhost:3001');
+// Get backend URL from environment or use default
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
+const socket = io(BACKEND_URL);
 
 function App() {
   const [vehicles, setVehicles] = useState<Map<string, Vehicle>>(new Map());
   const [alerts, setAlerts] = useState<Alert[]>([]);
 
   useEffect(() => {
-    socket.on('position_update', (data: any) => {
+    socket.on('position_update', (data: Vehicle) => {
       setVehicles(prev => {
         const newMap = new Map(prev);
         newMap.set(data.vehicleId, {
@@ -89,12 +91,46 @@ function App() {
 
       {/* Map */}
       <div style={{ flex: 1 }}>
-        <MapContainer center={[-1.2885, 36.8225]} zoom={15} style={{ height: '100%', width: '100%' }}>
+        <MapContainer center={[-1.45, 35.45]} zoom={11} bounds={[[-1.9, 35.0], [-1.0, 36.0]]} style={{ height: '100%', width: '100%' }}>
           <TileLayer
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             attribution="&copy; OpenStreetMap contributors"
           />
-          <Polygon positions={PARK_BOUNDARY} color="blue" weight={2} fillOpacity={0.2} />
+          {/* Park boundary - RED for high visibility */}
+          <Polygon 
+            positions={PARK_BOUNDARY} 
+            color="#dc2626" 
+            weight={3} 
+            fillOpacity={0.08}
+            dashArray="5 5"
+          />
+          {/* Park entrance/exit gates */}
+          {[
+            { name: 'Sekenani Gate', lat: -1.80, lng: 35.30, type: 'entrance' },
+            { name: 'Talek Gate', lat: -1.58, lng: 35.65, type: 'entrance' },
+            { name: 'Oloololo Gate', lat: -1.95, lng: 35.45, type: 'exit' },
+            { name: 'Keekorok Gate', lat: -1.22, lng: 35.90, type: 'entrance' }
+          ].map((gate) => (
+            <Marker 
+              key={gate.name} 
+              position={[gate.lat, gate.lng]}
+              icon={new Icon({
+                iconUrl: gate.type === 'entrance' 
+                  ? 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMTAiIGZpbGw9IiMyMmM1NWUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiIvPjwvc3ZnPg==' 
+                  : 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMTAiIGZpbGw9IiNlZjQ0NDQiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiIvPjwvc3ZnPg==',
+                shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+                popupAnchor: [0, -12]
+              })}
+            >
+              <Popup>
+                <b>{gate.name}</b><br />
+                Type: {gate.type === 'entrance' ? '🟢 Entrance' : '🔴 Exit'}<br />
+                Coordinates: {gate.lat.toFixed(4)}, {gate.lng.toFixed(4)}
+              </Popup>
+            </Marker>
+          ))}
           {Array.from(vehicles.values()).map(vehicle => (
             <Marker key={vehicle.id} position={[vehicle.lat, vehicle.lng]} icon={defaultIcon}>
               <Popup>
