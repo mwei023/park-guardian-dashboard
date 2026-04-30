@@ -1,5 +1,4 @@
-// frontend/src/components/dashboard/LiveMap.tsx
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { 
   MapContainer, 
   TileLayer, 
@@ -7,12 +6,15 @@ import {
   Popup, 
   Polygon, 
   Polyline, 
+  Circle,
   useMap 
 } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useDashboard } from '@/contexts/DashboardContext';
 import { relativeTime } from '@/lib/timeUtils';
+import { getParkCenter, getParkBounds, isPointInBoundary } from '@/lib/boundaryUtils';
+import { PARK_BOUNDARY } from '@/data/parkBoundary';
 import GeoData from '@/data/geoData';
 
 // Types for GeoJSON
@@ -42,11 +44,12 @@ interface GeoJsonFeatureCollection {
   features: GeoJsonFeature[];
 }
 
-// ✅ Maasai Mara constants
-const PARK_CENTER: [number, number] = [-1.5, 35.2]; // [lat, lng]
-const PARK_BOUNDS: [number, number][] = [
-  [-1.9, 35.0], [-1.9, 36.0], [-1.0, 36.0], [-1.0, 35.0], [-1.9, 35.0]
-];
+// ✅ Maasai Mara constants using actual boundary data
+const PARK_CENTER = getParkCenter();
+const PARK_BOUNDS = getParkBounds();
+
+// Proximity warning buffer - vehicles near boundary get warning
+const PROXIMITY_BUFFER_KM = 0.15; // ~150m
 
 // ✅ GeoJSON data imports
 const majorRoutes = (GeoData.majorRoutes || { features: [] }) as GeoJsonFeatureCollection;
@@ -64,12 +67,25 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-function createVehicleIcon(status: string) {
-  const cls = status === 'alert' ? 'vehicle-marker-alert' : 
-              status === 'warning' ? 'vehicle-marker-warning' : 'vehicle-marker-normal';
+function createVehicleIcon(status: string, proximityWarning?: boolean, speedViolation?: boolean) {
+  // Determine base style
+  let baseCls = status === 'alert' ? 'vehicle-marker-alert' : 
+                status === 'warning' ? 'vehicle-marker-warning' : 'vehicle-marker-normal';
+  
+  // Override for speed violation
+  if (speedViolation) {
+    baseCls = 'vehicle-marker-warning';
+  }
+  
+  const warningBorder = proximityWarning ? 'border-warning animate-pulse' : 'border-white';
+  const speedBorder = speedViolation ? 'border-red-500 animate-pulse' : warningBorder;
+  
   return L.divIcon({
     className: '',
-    html: `<div class="vehicle-marker ${cls}" style="width:28px;height:28px;border-radius:50%;border:3px solid white;"></div>`,
+    html: `<div class="vehicle-marker ${baseCls} ${speedBorder}" 
+             style="width:28px;height:28px;border-radius:50%;border:3px solid ${
+               speedViolation ? '#ef4444' : (proximityWarning ? '#f59e0b' : 'white')
+             };"></div>`,
     iconSize: [28, 28],
     iconAnchor: [14, 14],
   });
@@ -88,12 +104,10 @@ function MapUpdater({ focusedVehicleId }: { focusedVehicleId: string | null }) {
   return null;
 }
 
-// ✅ Helper: Convert GeoJSON [lng, lat] → Leaflet [lat, lng]
 function flipCoords(coords: number[][]): [number, number][] {
   return coords.map(c => [c[1], c[0]] as [number, number]);
 }
 
-// ✅ Helper: Render LineString features (rivers, routes)
 function GeoJsonLineLayer({ 
   data, 
   color, 
@@ -121,7 +135,7 @@ function GeoJsonLineLayer({
             >
               <Popup>
                 <div className="text-xs font-mono text-gray-900">
-                  {label}: {(feature.properties as Record<string, unknown>)?.name || `#${idx + 1}`}
+                  {label}: {String((feature.properties as Record<string, unknown>)?.name || `#${idx + 1}`)}
                 </div>
               </Popup>
             </Polyline>
@@ -133,7 +147,6 @@ function GeoJsonLineLayer({
   );
 }
 
-// ✅ Helper: Render Polygon/MultiPolygon features (river buffers)
 function GeoJsonPolygonLayer({ 
   data, 
   color, 
@@ -158,8 +171,7 @@ function GeoJsonPolygonLayer({
         const polygons = isMulti ? (geom as any).coordinates : [geom.coordinates];
         
         return polygons.map((polygon: Array<Array<[number, number]>>, polyIdx: number) => {
-          // MultiPolygon: [[[ [lng,lat]... ]]], Polygon: [[ [lng,lat]... ]]
-          const ring = polygon[0]; // outer ring
+          const ring = polygon[0];
           if (!Array.isArray(ring)) return null;
           
           const positions = flipCoords(ring);
@@ -176,7 +188,7 @@ function GeoJsonPolygonLayer({
             >
               <Popup>
                 <div className="text-xs font-mono text-gray-900">
-                  {label}: {(feature.properties as Record<string, unknown>)?.name || `#${idx + 1}`}
+                  {label}: {String((feature.properties as Record<string, unknown>)?.name || `#${idx + 1}`)}
                 </div>
               </Popup>
             </Polygon>
@@ -187,7 +199,6 @@ function GeoJsonPolygonLayer({
   );
 }
 
-// ✅ Legend helpers
 function LegendLine({ color, label, style = 'solid' }: { color: string; label: string; style?: 'solid' | 'dashed' }) {
   return (
     <div className="flex items-center gap-2">
@@ -222,18 +233,31 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+function shrinkPolygon(polygon: Array<[number, number]>, bufferDeg: number): Array<[number, number]> {
+  const centerLat = polygon.reduce((sum, p) => sum + p[0], 0) / polygon.length;
+  const centerLng = polygon.reduce((sum, p) => sum + p[1], 0) / polygon.length;
+  
+  return polygon.map(([lat, lng]) => [
+    lat + (centerLat - lat) * bufferDeg / 0.9,
+    lng + (centerLng - lng) * bufferDeg / 0.9
+  ] as [number, number]);
+}
+
 export function LiveMap() {
   const { vehicles, setSelectedVehicle, selectedVehicle, focusedVehicleId } = useDashboard();
   
-  // ✅ Debug: Log GeoJSON load status
+  const proximityPolygon = useMemo(() => 
+    shrinkPolygon(PARK_BOUNDARY as Array<[number, number]>, PROXIMITY_BUFFER_KM / 0.111), // Convert km to degrees (~0.111 km per degree at equator)
+  []);
+
   useEffect(() => {
-    console.log('🗺️ LiveMap loaded');
-    console.log('🌊 River features:', riverData?.features?.length || 0);
-    console.log('🟡 Buffer features:', riverBuffer?.features?.length || 0);
-    if (riverData?.features?.[0]?.geometry?.coordinates?.[0]) {
-      console.log('📍 First river coord (GeoJSON [lng,lat]):', riverData.features[0].geometry.coordinates[0]);
-    }
-  }, []);
+  console.log('🗺️ GeoJSON Data Status:');
+  console.log('  - Major Routes:', majorRoutes.features?.length || 0, 'features');
+  console.log('  - Minor Routes:', minorRoutes.features?.length || 0, 'features');
+  console.log('  - Rivers:', riverData.features?.length || 0, 'features');
+  console.log('  - River Buffers:', riverBuffer.features?.length || 0, 'features');
+  console.log('  - Park Boundary:', PARK_BOUNDARY.length, 'points');
+}, []);
 
   return (
     <div className="flex-1 relative">
@@ -250,85 +274,148 @@ export function LiveMap() {
         
         <MapUpdater focusedVehicleId={focusedVehicleId} />
         
-        {/* 🚧 Park boundary - HIGH VISIBILITY */}
+        {/* 🔴 Proximity warning zone (inner buffer - yellow fill) */}
         <Polygon 
-          positions={PARK_BOUNDS} 
+          positions={proximityPolygon} 
           pathOptions={{ 
-            color: '#f59e0b',        // Amber - stands out on green OSM
-            weight: 4,               // Extra thick
-            fillOpacity: 0.03,       // Very subtle fill
-            dashArray: '12 6'        // Dashed = "boundary" visual cue
+            color: '#f59e0b',        
+            weight: 2,               
+            fillColor: '#fbbf24',
+            fillOpacity: 0.08,       
+            dashArray: '8 4'        
           }} 
         />
         
-        {/* 🟡 River buffers (alert zones) - render first for layering */}
+        {/* 🚧 Park boundary - HIGH VISIBILITY */}
+        <Polygon 
+          positions={PARK_BOUNDARY} 
+          pathOptions={{ 
+            color: '#ef4444',
+            weight: 4,               
+            fillOpacity: 0.02,       
+            dashArray: '12 6'        
+          }} 
+        />
+        
+{/* 🟡 River buffers - YELLOW for maximum visibility */}
         <GeoJsonPolygonLayer 
           data={riverBuffer} 
-          color="#f59e0b" 
-          fillOpacity={0.15} 
+          color="#FFD700" 
+          fillOpacity={0.5} 
           label="River Buffer" 
         />
         
-        {/* 🌊 Rivers - blue lines */}
+        {/* 🌊 Rivers - CYAN for maximum visibility */}
         <GeoJsonLineLayer 
           data={riverData} 
-          color="#3b82f6" 
-          weight={3} 
+          color="#00FFFF" 
+          weight={5} 
           label="River" 
         />
         
-        {/* 🟢 Major Routes */}
+        {/* 🟢 Major Routes - RED for maximum visibility */}
         <GeoJsonLineLayer 
           data={majorRoutes} 
-          color="#22c55e" 
-          weight={4} 
+          color="#FF0000" 
+          weight={6} 
           label="Major Route" 
         />
         
-        {/* ⚪ Minor Routes */}
+        {/* ⚪ Minor Routes - ORANGE for maximum visibility */}
         <GeoJsonLineLayer 
           data={minorRoutes} 
-          color="#94a3b8" 
-          weight={2} 
+          color="#FF6600" 
+          weight={4} 
           label="Minor Route" 
         />
         
+        {/* 🚗 Vehicle markers */}
         {/* 🚗 Vehicle markers */}
         {vehicles.map((v) => (
           <Marker 
             key={v.id} 
             position={[v.lat, v.lng]} 
-            icon={createVehicleIcon(v.status)}
+            icon={createVehicleIcon(v.status, v.proximityWarning, v.speedViolation)}
             eventHandlers={{ click: () => setSelectedVehicle(v) }}
           >
             <Popup>
-              <div className="text-xs space-y-1 min-w-[140px] text-gray-900">
+              <div className="text-xs space-y-1 min-w-[160px] text-gray-900">
                 <div className="font-bold">{v.name}</div>
                 <div>ID: {v.id}</div>
-                <div>Speed: {v.speed} km/h</div>
+                
+                {/* ✅ Speed with violation highlight */}
+                <div className="flex items-center gap-2">
+                  <span>Speed:</span>
+                  <span className={`font-bold ${v.speedViolation ? 'text-red-600 animate-pulse' : 
+                                  v.speed > 50 ? 'text-amber-600' : 'text-green-600'}`}>
+                    {v.speed.toFixed(0)} km/h
+                  </span>
+                  {v.speedViolation && <span className="text-[10px] text-red-600">⚠️ OVER LIMIT</span>}
+                </div>
+                
                 <div>Status: <span className={v.status === 'alert' ? 'text-red-600 font-bold' : 'text-green-600'}>{v.status.toUpperCase()}</span></div>
+                {v.proximityWarning && (
+                  <div className="text-amber-600 font-bold animate-pulse">⚠️ NEAR BOUNDARY</div>
+                )}
+                {v.insideFence === false && (
+                  <div className="text-red-600 font-bold animate-pulse">🚨 OUTSIDE FENCE</div>
+                )}
                 <div>Updated: {relativeTime(v.lastUpdate)}</div>
               </div>
             </Popup>
+            
+            {/* Proximity warning circle */}
+            {v.proximityWarning && (
+              <Circle
+                center={[v.lat, v.lng]}
+                radius={150}
+                pathOptions={{
+                  color: '#f59e0b',
+                  fillColor: '#fbbf24',
+                  fillOpacity: 0.2,
+                  weight: 1,
+                  dashArray: '4 4'
+                }}
+              />
+            )}
           </Marker>
         ))}
       </MapContainer>
 
-      {/* 📋 Legend */}
+{/* 📋 Legend */}
       <div className="absolute bottom-4 left-4 bg-card/90 backdrop-blur border border-border rounded-lg p-3 z-[1000] max-w-xs shadow-lg">
         <div className="text-[10px] font-mono text-muted-foreground mb-2 uppercase tracking-wide">Vehicle Status</div>
         <div className="space-y-1.5 mb-3 pb-3 border-b border-border/50">
           <LegendItem color="bg-primary" label="Normal" />
           <LegendItem color="bg-warning" label="Warning" />
           <LegendItem color="bg-destructive animate-pulse" label="Alert" />
+          <LegendItem color="border-2 border-warning bg-transparent" label="Near Boundary" />
         </div>
         <div className="text-[10px] font-mono text-muted-foreground mb-2 uppercase tracking-wide">Geographic Features</div>
         <div className="space-y-1.5">
-          <LegendLine color="#f59e0b" label="River Buffer" style="dashed" />
-          <LegendLine color="#3b82f6" label="River" />
-          <LegendLine color="#22c55e" label="Major Routes" />
-          <LegendLine color="#94a3b8" label="Minor Routes" style="dashed" />
-          <LegendLine color="#f59e0b" label="Park Boundary" style="dashed" />
+          <LegendLine color="#fbbf24" label="Proximity Zone" style="dashed" />
+          <LegendLine color="#ef4444" label="Park Boundary" style="dashed" />
+          <LegendLine color="#FFD700" label="River Buffer" style="dashed" />
+          <LegendLine color="#00FFFF" label="River" />
+          <LegendLine color="#FF0000" label="Major Routes" />
+          <LegendLine color="#FF6600" label="Minor Routes" />
+        </div>
+      </div>
+
+      {/* 🔧 Data Status Debug Panel */}
+      <div className="absolute top-4 right-4 bg-card/90 backdrop-blur border border-border rounded-lg p-3 z-[1000] text-xs font-mono shadow-lg max-w-xs">
+        <div className="text-[10px] font-bold text-muted-foreground mb-2">GeoJSON Data Status</div>
+        <div className={`text-[10px] ${majorRoutes.features?.length ? 'text-green-600' : 'text-red-600'}`}>
+          Major Routes: {majorRoutes.features?.length || 0} features
+        </div>
+        <div className={`text-[10px] ${minorRoutes.features?.length ? 'text-green-600' : 'text-red-600'}`}>
+          Minor Routes: {minorRoutes.features?.length || 0} features
+        </div>
+        <div className={`text-[10px] ${riverData.features?.length ? 'text-green-600' : 'text-red-600'}`}>
+          River: {riverData.features?.length || 0} features
+        </div>
+        <div className={`text-[10px] ${riverBuffer.features?.length ? 'text-green-600' : 'text-red-600'}`}>
+          River Buffer: {riverBuffer.features?.length || 0} features
         </div>
       </div>
 
@@ -346,6 +433,12 @@ export function LiveMap() {
             <DetailRow label="Speed" value={`${selectedVehicle.speed} km/h`} />
             <DetailRow label="Status" value={selectedVehicle.status.toUpperCase()} />
             <DetailRow label="Position" value={`${selectedVehicle.lat.toFixed(4)}, ${selectedVehicle.lng.toFixed(4)}`} />
+            {selectedVehicle.proximityWarning && (
+              <div className="text-amber-600 font-bold text-xs mt-1">⚠️ Approaching boundary!</div>
+            )}
+            {selectedVehicle.insideFence === false && (
+              <div className="text-red-600 font-bold text-xs mt-1">🚨 Outside designated area!</div>
+            )}
             <DetailRow label="Updated" value={relativeTime(selectedVehicle.lastUpdate)} />
           </div>
         </div>

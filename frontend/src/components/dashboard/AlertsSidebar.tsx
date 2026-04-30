@@ -5,7 +5,18 @@ import { Button } from '@/components/ui/button';
 import { relativeTime } from '@/lib/timeUtils';
 import { exportAlertsCSV } from '@/lib/timeUtils';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import type { AlertFilter, AlertSeverity } from '@/types/dashboard';
+import type { AlertFilter, AlertSeverity, AlertType } from '@/types/dashboard';
+
+const alertIcons: Record<AlertType, React.ReactNode> = {
+  geofence_breach: <MapPin className="h-3.5 w-3.5" />,
+  speed: <Gauge className="h-3.5 w-3.5" />,  // ✅ Added speed icon
+  sos: <ShieldAlert className="h-4 w-4" />,
+  maintenance: <Wrench className="h-4 w-4" />,
+  warning: <AlertTriangle className="h-3.5 w-3.5" />,
+  geofence: <MapPin className="h-3.5 w-3.5" />,
+  proximity_warning: <AlertTriangle className="h-3.5 w-3.5" />,
+  route_deviation: <AlertTriangle className="h-3.5 w-3.5" />,
+};
 
 const typeIcons: Record<string, React.ReactNode> = {
   warning: <AlertTriangle className="h-4 w-4" />, 

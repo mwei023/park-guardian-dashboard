@@ -2,6 +2,7 @@ export type VehicleStatus = 'normal' | 'warning' | 'alert';
 export type ConnectionStatus = 'connected' | 'disconnected' | 'reconnecting';
 export type AlertSeverity = 'critical' | 'high' | 'medium' | 'low';
 export type AlertFilter = 'all' | 'active' | 'resolved';
+export type AlertType = 'warning' | 'sos' | 'geofence' | 'speed' | 'maintenance' | 'geofence_breach' | 'proximity_warning' | 'route_deviation';
 
 export interface Vehicle {
   id: string;
@@ -15,13 +16,17 @@ export interface Vehicle {
   online: boolean;
   driver?: string;
   type: string;
+  insideFence?: boolean;
+  proximityWarning?: boolean;
+  speedViolation?: boolean;
+  speedAlertSent?: boolean;
 }
 
 export interface Alert {
   id: string;
   vehicleId: string;
   vehicleName: string;
-  type: 'warning' | 'sos' | 'geofence' | 'speed' | 'maintenance';
+  type: AlertType;
   message: string;
   severity: AlertSeverity;
   timestamp: string;
@@ -34,6 +39,8 @@ export interface Geofence {
   name: string;
   coordinates: [number, number][];
   color?: string;
+  fenceType?: 'boundary' | 'restricted' | 'patrol_zone' | 'buffer';
+  bufferMeters?: number;
 }
 
 export interface DashboardStats {

@@ -1,7 +1,10 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import { Vehicle, Alert, Geofence, DashboardStats, ConnectionStatus, AlertFilter, SOSEvent } from '@/types/dashboard';
 import { mockVehicles, mockAlerts, mockGeofences, simulateVehicleMovement, generateRandomAlert } from '@/data/mockData';
+import { isPointInBoundary, getDistanceToBoundary } from '@/lib/boundaryUtils';
 import { toast } from 'sonner';
+
+const SPEED_LIMIT_KMH = 50; // Park rule: 50 km/h
 
 interface DashboardContextType {
   vehicles: Vehicle[];
@@ -58,10 +61,66 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     setConnectionStatus('connected');
 
     mockIntervalRef.current = setInterval(() => {
-      // Update vehicles
-      setVehicles(prev => prev.map(v => v.online ? simulateVehicleMovement(v) : v));
+      // Update vehicles with speed monitoring
+      setVehicles(prev => {
+        const updated = prev.map(v => {
+          if (!v.online) return v;
+          
+          const vehicleUpdate = simulateVehicleMovement(v);
+          
+          // ✅ SPEED MONITORING: Check 50 km/h limit
+          const speeding = vehicleUpdate.speed > SPEED_LIMIT_KMH;
+          if (speeding) {
+            vehicleUpdate.status = 'warning';
+            vehicleUpdate.speedViolation = true;
+            
+            // Generate speed alert (only once per violation)
+            const existingSpeedAlert = alerts.find(a => 
+              a.vehicleId === vehicleUpdate.id && 
+              a.type === 'speed' && 
+              !a.resolved
+            );
+            
+            if (!existingSpeedAlert && !vehicleUpdate.speedAlertSent) {
+              const speedAlert: Alert = {
+                id: `speed-${Date.now()}-${vehicleUpdate.id}`,
+                vehicleId: vehicleUpdate.id,
+                vehicleName: vehicleUpdate.name,
+                type: 'speed',
+                message: `Speeding: ${vehicleUpdate.speed.toFixed(0)} km/h (limit: ${SPEED_LIMIT_KMH} km/h)`,
+                severity: 'high',
+                timestamp: new Date().toISOString(),
+                acknowledged: false,
+                resolved: false,
+              };
+              setAlerts(a => [speedAlert, ...a]);
+              toast.warning(`⚠️ ${vehicleUpdate.name}: Speeding at ${vehicleUpdate.speed.toFixed(0)} km/h`);
+              
+              vehicleUpdate.speedAlertSent = true;
+            }
+          } else if (vehicleUpdate.speed <= SPEED_LIMIT_KMH) {
+            vehicleUpdate.speedViolation = false;
+            vehicleUpdate.speedAlertSent = false;
+            if (vehicleUpdate.status === 'warning' && !vehicleUpdate.proximityWarning) {
+              vehicleUpdate.status = 'normal';
+            }
+          }
+          
+          // Check actual boundary proximity
+          const distToBoundary = getDistanceToBoundary(vehicleUpdate.lat, vehicleUpdate.lng);
+          const insideBoundary = distToBoundary >= 0;
+          vehicleUpdate.insideFence = insideBoundary;
+          
+          // Proximity warning if within 150m of boundary
+          vehicleUpdate.proximityWarning = insideBoundary && distToBoundary < 0.15;
+          
+          return vehicleUpdate;
+        });
+        
+        return updated;
+      });
 
-      // Maybe generate alert
+      // Maybe generate other alerts
       setVehicles(prev => {
         const newAlert = generateRandomAlert(prev);
         if (newAlert) {
@@ -79,7 +138,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     return () => {
       if (mockIntervalRef.current) clearInterval(mockIntervalRef.current);
     };
-  }, [useMockData]);
+  }, [useMockData, alerts]);
 
   const acknowledgeAlert = useCallback((id: string) => {
     setAlerts(prev => prev.map(a => a.id === id ? { ...a, acknowledged: true } : a));

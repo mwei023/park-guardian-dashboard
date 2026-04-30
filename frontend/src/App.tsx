@@ -3,6 +3,8 @@ import { MapContainer, TileLayer, Marker, Popup, Polygon } from 'react-leaflet';
 import { Icon, LatLngTuple } from 'leaflet';
 import io from 'socket.io-client';
 import 'leaflet/dist/leaflet.css';
+import { PARK_BOUNDARY } from '@/data/parkBoundary';
+import { getParkCenter, getParkBounds } from '@/lib/boundaryUtils';
 
 // Fix for default marker icons in Leaflet with Vite
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
@@ -14,14 +16,6 @@ const defaultIcon = new Icon({
   iconSize: [25, 41],
   iconAnchor: [12, 41]
 });
-
-const PARK_BOUNDARY: LatLngTuple[] = [
-  [-1.0, 35.0],     // NW corner
-  [-1.0, 36.0],     // NE corner
-  [-1.9, 36.0],     // SE corner
-  [-1.9, 35.0],     // SW corner
-  [-1.0, 35.0]      // Close polygon
-];
 
 interface Vehicle {
   id: string;
@@ -91,7 +85,7 @@ function App() {
 
       {/* Map */}
       <div style={{ flex: 1 }}>
-        <MapContainer center={[-1.45, 35.45]} zoom={11} bounds={[[-1.9, 35.0], [-1.0, 36.0]]} style={{ height: '100%', width: '100%' }}>
+        <MapContainer center={getParkCenter()} zoom={11} bounds={getParkBounds()} style={{ height: '100%', width: '100%' }}>
           <TileLayer
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             attribution="&copy; OpenStreetMap contributors"
