@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import { io, Socket } from 'socket.io-client';
 import { Vehicle, Alert, Geofence, DashboardStats, ConnectionStatus, AlertFilter, SOSEvent } from '@/types/dashboard';
 import { mockVehicles, mockAlerts, mockGeofences, simulateVehicleMovement, generateRandomAlert } from '@/data/mockData';
 import { isPointInBoundary, getDistanceToBoundary } from '@/lib/boundaryUtils';
@@ -38,11 +39,11 @@ export function useDashboard() {
 }
 
 export function DashboardProvider({ children }: { children: React.ReactNode }) {
-  const [vehicles, setVehicles] = useState<Vehicle[]>(mockVehicles);
+  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>(mockAlerts);
   const [geofences] = useState<Geofence[]>(mockGeofences);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
-  const [useMockData, setUseMockData] = useState(true);
+  const [useMockData, setUseMockData] = useState(false); // Default to real backend data
   const [alertFilter, setAlertFilter] = useState<AlertFilter>('all');
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
   const [sosActive, setSosActive] = useState(false);
@@ -50,6 +51,115 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [backendUrl, setBackendUrl] = useState('ws://localhost:3001');
   const [focusedVehicleId, setFocusedVehicleId] = useState<string | null>(null);
   const mockIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const socketRef = useRef<Socket | null>(null);
+
+  // Switch to mock data on demand
+  useEffect(() => {
+    if (useMockData && vehicles.length === 0) {
+      setVehicles(mockVehicles);
+    } else if (!useMockData && vehicles.length > 0 && vehicles[0].id.startsWith('VH')) {
+      // Switching from mock to real - clear mock vehicles
+      setVehicles([]);
+    }
+  }, [useMockData, vehicles.length]);
+
+  // Real-time socket.io connection for backend data
+  useEffect(() => {
+    if (useMockData) return; // Don't connect to socket if using mock data
+
+    try {
+      const socket = io(backendUrl, {
+        reconnection: true,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
+        reconnectionAttempts: 5,
+      });
+
+      socket.on('connect', () => {
+        console.log('🔌 Connected to backend');
+        setConnectionStatus('connected');
+      });
+
+      socket.on('disconnect', () => {
+        console.log('🔌 Disconnected from backend');
+        setConnectionStatus('disconnected');
+      });
+
+      // Listen for position updates (both 'position' and 'position_update' events)
+      socket.on('position', (data: any) => {
+        setVehicles(prev => {
+          const idx = prev.findIndex(v => v.id === data.trackerId);
+          
+          // If vehicle doesn't exist, create it from the incoming data
+          if (idx === -1) {
+            const newVehicle: Vehicle = {
+              id: data.trackerId,
+              name: `${data.trackerId}`,
+              lat: data.lat || 0,
+              lng: data.lng || 0,
+              speed: data.speed || 0,
+              heading: data.heading || 0,
+              status: data.status || 'normal',
+              speedViolation: data.speeding || false,
+              proximityWarning: data.proximityWarning || false,
+              insideFence: data.insideFence !== false,
+              lastUpdate: new Date().toISOString(),
+              online: true,
+            };
+            return [...prev, newVehicle];
+          }
+          
+          // Update existing vehicle
+          const updated = [...prev];
+          updated[idx] = {
+            ...updated[idx],
+            lat: data.lat,
+            lng: data.lng,
+            speed: data.speed,
+            heading: data.heading,
+            status: data.status,
+            speedViolation: data.speeding,
+            proximityWarning: data.proximityWarning,
+            insideFence: data.insideFence,
+            lastUpdate: new Date().toISOString(),
+          };
+          return updated;
+        });
+      });
+
+      socket.on('position_update', (data: any) => {
+        // Handle alternate event name
+        socket.emit('position', data);
+      });
+
+      // Listen for alerts
+      socket.on('alert', (alert: any) => {
+        setAlerts(prev => [alert, ...prev]);
+        if (alert.severity === 'critical') {
+          toast.error(`🚨 ${alert.vehicleName}: ${alert.message}`);
+        } else if (alert.severity === 'high') {
+          toast.warning(`⚠️ ${alert.vehicleName}: ${alert.message}`);
+        } else {
+          toast.info(`ℹ️ ${alert.vehicleName}: ${alert.message}`);
+        }
+      });
+
+      socket.on('error', (err: any) => {
+        console.error('❌ Socket error:', err);
+        setConnectionStatus('error');
+      });
+
+      socketRef.current = socket;
+
+      return () => {
+        socket.disconnect();
+        socketRef.current = null;
+      };
+    } catch (err) {
+      console.error('❌ Failed to connect to backend:', err);
+      setConnectionStatus('error');
+    }
+  }, [useMockData, backendUrl]);
 
   // Mock data simulation
   useEffect(() => {
@@ -138,7 +248,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     return () => {
       if (mockIntervalRef.current) clearInterval(mockIntervalRef.current);
     };
-  }, [useMockData, alerts]);
+  }, [useMockData]);
 
   const acknowledgeAlert = useCallback((id: string) => {
     setAlerts(prev => prev.map(a => a.id === id ? { ...a, acknowledged: true } : a));
@@ -172,7 +282,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     setFocusedVehicleId(id);
     const v = vehicles.find(v => v.id === id);
     if (v) setSelectedVehicle(v);
-  }, [vehicles]);
+  }, [vehicles, setSelectedVehicle]);
 
   const stats: DashboardStats = {
     totalVehicles: vehicles.length,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { 
   MapContainer, 
   TileLayer, 
@@ -15,9 +15,10 @@ import { useDashboard } from '@/contexts/DashboardContext';
 import { relativeTime } from '@/lib/timeUtils';
 import { getParkCenter, getParkBounds, isPointInBoundary } from '@/lib/boundaryUtils';
 import { PARK_BOUNDARY } from '@/data/parkBoundary';
-import GeoData from '@/data/geoData';
+import { loadGeoData, type LoadedGeoData, type GeoJsonFeature, type GeoJsonFeatureCollection } from '@/data/geoData/accurate';
+import { useToast } from '@/components/ui/use-toast';
 
-// Types for GeoJSON
+// Type alias for geometry types
 interface GeoJsonLineString {
   type: 'LineString';
   coordinates: Array<[number, number]>;
@@ -33,17 +34,6 @@ interface GeoJsonMultiPolygon {
   coordinates: Array<Array<Array<[number, number]>>>;
 }
 
-interface GeoJsonFeature {
-  type: 'Feature';
-  geometry: GeoJsonLineString | GeoJsonPolygon | GeoJsonMultiPolygon;
-  properties?: Record<string, unknown>;
-}
-
-interface GeoJsonFeatureCollection {
-  type: 'FeatureCollection';
-  features: GeoJsonFeature[];
-}
-
 // ✅ Maasai Mara constants using actual boundary data
 const PARK_CENTER = getParkCenter();
 const PARK_BOUNDS = getParkBounds();
@@ -51,11 +41,7 @@ const PARK_BOUNDS = getParkBounds();
 // Proximity warning buffer - vehicles near boundary get warning
 const PROXIMITY_BUFFER_KM = 0.15; // ~150m
 
-// ✅ GeoJSON data imports
-const majorRoutes = (GeoData.majorRoutes || { features: [] }) as GeoJsonFeatureCollection;
-const minorRoutes = (GeoData.minorRoutes || { features: [] }) as GeoJsonFeatureCollection;
-const riverData = (GeoData.river || { features: [] }) as GeoJsonFeatureCollection;
-const riverBuffer = (GeoData.riverBuffer || { features: [] }) as GeoJsonFeatureCollection;
+// Geo data will be loaded async below
 
 // Fix Leaflet marker icons
 const iconDefault = L.Icon.Default.prototype;
@@ -94,7 +80,18 @@ function createVehicleIcon(status: string, proximityWarning?: boolean, speedViol
 function MapUpdater({ focusedVehicleId }: { focusedVehicleId: string | null }) {
   const map = useMap();
   const { vehicles } = useDashboard();
+  const initializedRef = useRef(false);
 
+  // Fit bounds on initial load
+  useEffect(() => {
+    if (!initializedRef.current && PARK_BOUNDS) {
+      // Fit map to park boundaries with padding
+      map.fitBounds(PARK_BOUNDS, { padding: [50, 50], duration: 1 });
+      initializedRef.current = true;
+    }
+  }, [map]);
+
+  // Focus on selected vehicle
   useEffect(() => {
     if (focusedVehicleId) {
       const v = vehicles.find(v => v.id === focusedVehicleId);
@@ -104,6 +101,9 @@ function MapUpdater({ focusedVehicleId }: { focusedVehicleId: string | null }) {
   return null;
 }
 
+// The WGS84 GeoJSON data already stores coordinates in [lng, lat] order (GeoJSON standard)
+// Leaflet's Polyline/Polygon expects [lat, lng] order
+// So flipCoords converts [lng, lat] -> [lat, lng]
 function flipCoords(coords: number[][]): [number, number][] {
   return coords.map(c => [c[1], c[0]] as [number, number]);
 }
@@ -238,26 +238,44 @@ function shrinkPolygon(polygon: Array<[number, number]>, bufferDeg: number): Arr
   const centerLng = polygon.reduce((sum, p) => sum + p[1], 0) / polygon.length;
   
   return polygon.map(([lat, lng]) => [
-    lat + (centerLat - lat) * bufferDeg / 0.9,
-    lng + (centerLng - lng) * bufferDeg / 0.9
+    lat + (centerLat - lat) * bufferDeg,
+    lng + (centerLng - lng) * bufferDeg
   ] as [number, number]);
 }
 
 export function LiveMap() {
   const { vehicles, setSelectedVehicle, selectedVehicle, focusedVehicleId } = useDashboard();
-  
-  const proximityPolygon = useMemo(() => 
-    shrinkPolygon(PARK_BOUNDARY as Array<[number, number]>, PROXIMITY_BUFFER_KM / 0.111), // Convert km to degrees (~0.111 km per degree at equator)
-  []);
+  const [geoData, setGeoData] = useState<LoadedGeoData | null>(null);
+  const { toast } = useToast();
 
   useEffect(() => {
-  console.log('🗺️ GeoJSON Data Status:');
-  console.log('  - Major Routes:', majorRoutes.features?.length || 0, 'features');
-  console.log('  - Minor Routes:', minorRoutes.features?.length || 0, 'features');
-  console.log('  - Rivers:', riverData.features?.length || 0, 'features');
-  console.log('  - River Buffers:', riverBuffer.features?.length || 0, 'features');
-  console.log('  - Park Boundary:', PARK_BOUNDARY.length, 'points');
-}, []);
+    loadGeoData()
+      .then((data) => {
+        setGeoData(data);
+      })
+      .catch((error) => {
+        console.error('Failed to load geo data:', error);
+        toast({
+          title: "Map Data Error",
+          description: "Could not load geographic data. Map features disabled.",
+          variant: "destructive",
+        });
+      });
+  }, []);
+  
+  const proximityPolygon = useMemo(() => 
+    shrinkPolygon(PARK_BOUNDARY as Array<[number, number]>, PROXIMITY_BUFFER_KM / 111), // 150m / 111km per degree = ~0.00135 degrees
+  []);
+
+  // Geo data logging moved to loadGeoData()
+
+  if (!geoData) {
+    return (
+      <div className="flex items-center justify-center h-full bg-slate-900 text-white">
+        <div className="text-lg">Loading map data...</div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 relative">
@@ -299,7 +317,7 @@ export function LiveMap() {
         
 {/* 🟡 River buffers - YELLOW for maximum visibility */}
         <GeoJsonPolygonLayer 
-          data={riverBuffer} 
+          data={geoData!.waterPolygons} 
           color="#FFD700" 
           fillOpacity={0.5} 
           label="River Buffer" 
@@ -307,7 +325,7 @@ export function LiveMap() {
         
         {/* 🌊 Rivers - CYAN for maximum visibility */}
         <GeoJsonLineLayer 
-          data={riverData} 
+          data={geoData!.waterLines} 
           color="#00FFFF" 
           weight={5} 
           label="River" 
@@ -315,7 +333,7 @@ export function LiveMap() {
         
         {/* 🟢 Major Routes - RED for maximum visibility */}
         <GeoJsonLineLayer 
-          data={majorRoutes} 
+          data={geoData!.majorRoads} 
           color="#FF0000" 
           weight={6} 
           label="Major Route" 
@@ -323,7 +341,7 @@ export function LiveMap() {
         
         {/* ⚪ Minor Routes - ORANGE for maximum visibility */}
         <GeoJsonLineLayer 
-          data={minorRoutes} 
+          data={geoData!.minorRoads} 
           color="#FF6600" 
           weight={4} 
           label="Minor Route" 
@@ -405,17 +423,17 @@ export function LiveMap() {
       {/* 🔧 Data Status Debug Panel */}
       <div className="absolute top-4 right-4 bg-card/90 backdrop-blur border border-border rounded-lg p-3 z-[1000] text-xs font-mono shadow-lg max-w-xs">
         <div className="text-[10px] font-bold text-muted-foreground mb-2">GeoJSON Data Status</div>
-        <div className={`text-[10px] ${majorRoutes.features?.length ? 'text-green-600' : 'text-red-600'}`}>
-          Major Routes: {majorRoutes.features?.length || 0} features
+        <div className={`text-[10px] ${geoData.majorRoads.features?.length ? 'text-green-600' : 'text-red-600'}`}>
+          Major Routes: {geoData.majorRoads.features?.length || 0} features
         </div>
-        <div className={`text-[10px] ${minorRoutes.features?.length ? 'text-green-600' : 'text-red-600'}`}>
-          Minor Routes: {minorRoutes.features?.length || 0} features
+        <div className={`text-[10px] ${geoData.minorRoads.features?.length ? 'text-green-600' : 'text-red-600'}`}>
+          Minor Routes: {geoData.minorRoads.features?.length || 0} features
         </div>
-        <div className={`text-[10px] ${riverData.features?.length ? 'text-green-600' : 'text-red-600'}`}>
-          River: {riverData.features?.length || 0} features
+        <div className={`text-[10px] ${geoData.waterLines.features?.length ? 'text-green-600' : 'text-red-600'}`}>
+          River: {geoData.waterLines.features?.length || 0} features
         </div>
-        <div className={`text-[10px] ${riverBuffer.features?.length ? 'text-green-600' : 'text-red-600'}`}>
-          River Buffer: {riverBuffer.features?.length || 0} features
+        <div className={`text-[10px] ${geoData.waterPolygons.features?.length ? 'text-green-600' : 'text-red-600'}`}>
+          River Buffer: {geoData.waterPolygons.features?.length || 0} features
         </div>
       </div>
 
