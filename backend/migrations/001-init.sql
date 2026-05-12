@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS geofences (
   id SERIAL PRIMARY KEY,
   name VARCHAR(255) NOT NULL,
   description TEXT,
+  fence_type VARCHAR(50) DEFAULT 'boundary' CHECK (fence_type IN ('boundary', 'restricted', 'patrol_zone', 'buffer')),
+  buffer_meters INTEGER DEFAULT 0,
   geom GEOMETRY(Polygon, 4326) NOT NULL,
   is_active BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -69,6 +71,28 @@ CREATE TABLE IF NOT EXISTS geofences (
 
 -- Create spatial index for geofences
 CREATE INDEX IF NOT EXISTS idx_geofences_geom ON geofences USING GIST(geom);
+CREATE INDEX IF NOT EXISTS idx_geofences_type ON geofences(fence_type);
+CREATE INDEX IF NOT EXISTS idx_geofences_active ON geofences(is_active);
+
+-- Geofence breach log (for audit trail and pattern analysis)
+CREATE TABLE IF NOT EXISTS geofence_breach_log (
+  id SERIAL PRIMARY KEY,
+  vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+  geofence_id INTEGER REFERENCES geofences(id) ON DELETE SET NULL,
+  lat DECIMAL(10, 8) NOT NULL,
+  lng DECIMAL(11, 8) NOT NULL,
+  breach_type VARCHAR(50) NOT NULL CHECK (breach_type IN ('boundary_exit', 'restricted_entry', 'route_deviation', 'proximity_warning')),
+  severity VARCHAR(50) NOT NULL CHECK (severity IN ('critical', 'high', 'medium', 'low')),
+  distance_meters INTEGER,
+  heading DECIMAL(5, 2),
+  speed DECIMAL(6, 2),
+  consecutive_count INTEGER DEFAULT 1,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_breach_log_vehicle ON geofence_breach_log(vehicle_id);
+CREATE INDEX IF NOT EXISTS idx_breach_log_created ON geofence_breach_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_breach_log_type ON geofence_breach_log(breach_type);
 
 -- Sample data: Insert default vehicles for testing
 INSERT INTO vehicles (tracker_id, name, vehicle_type, driver_name)
