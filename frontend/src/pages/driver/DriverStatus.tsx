@@ -3,6 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { AlertTriangle, LogOut, MessageSquare, Zap } from 'lucide-react';
 
+type DriverMessage = {
+  id: string;
+  title?: string;
+  message: string;
+  timestamp: string;
+  isRead?: boolean;
+};
+
 export const DriverStatusPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -10,10 +18,30 @@ export const DriverStatusPage: React.FC = () => {
   const [speedLimit, setSpeedLimit] = useState(50);
   const [insideBoundary, setInsideBoundary] = useState(true);
   const [sosPressed, setSosPressed] = useState(false);
-  const [messages, setMessages] = useState<any[]>([
-    { id: 1, text: 'Stay on main road', timestamp: '09:45' },
-    { id: 2, text: 'Boundary alert: Exit the zone', timestamp: '09:30' }
-  ]);
+  const [messages, setMessages] = useState<DriverMessage[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadInbox = async () => {
+      try {
+        // AuthContext configures axios baseURL; keep it simple for now.
+        const token = localStorage.getItem('accessToken');
+        const resp = await fetch(`${import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001'}/api/driver-messages`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!cancelled) setMessages(data);
+      } catch {
+        // ignore
+      }
+    };
+    loadInbox();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [holdDuration, setHoldDuration] = useState(0);
 
   // Simulate speed changes
@@ -30,19 +58,17 @@ export const DriverStatusPage: React.FC = () => {
     setTimeout(() => setSosPressed(false), 3000);
   };
 
-  const handleSosHold = (e: React.MouseEvent) => {
-    if (e.currentTarget === e.target) {
-      const interval = setInterval(() => {
-        setHoldDuration(prev => {
-          if (prev >= 100) {
-            clearInterval(interval);
-            handleSosPress();
-            return 0;
-          }
-          return prev + 2;
-        });
-      }, 30);
-    }
+  const handleSosHold = () => {
+    const interval = setInterval(() => {
+      setHoldDuration(prev => {
+        if (prev >= 100) {
+          clearInterval(interval);
+          handleSosPress();
+          return 0;
+        }
+        return prev + 2;
+      });
+    }, 30);
   };
 
   const speedStatus = speed > speedLimit ? 'warning' : 'normal';
@@ -120,6 +146,8 @@ export const DriverStatusPage: React.FC = () => {
           <button
             onMouseDown={handleSosHold}
             onTouchStart={handleSosHold}
+
+
             onMouseUp={() => setHoldDuration(0)}
             onTouchEnd={() => setHoldDuration(0)}
             className={`w-full h-32 rounded-full font-bold text-lg transition transform ${
@@ -151,7 +179,7 @@ export const DriverStatusPage: React.FC = () => {
                   key={msg.id}
                   className="p-3 bg-blue-900/20 border border-blue-700 rounded-lg"
                 >
-                  <p className="text-white text-sm">{msg.text}</p>
+                  <p className="text-white text-sm">{msg.message}</p>
                   <p className="text-slate-500 text-xs mt-1">{msg.timestamp}</p>
                 </div>
               ))}

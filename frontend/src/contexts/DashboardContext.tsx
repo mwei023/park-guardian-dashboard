@@ -43,12 +43,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [alerts, setAlerts] = useState<Alert[]>(mockAlerts);
   const [geofences] = useState<Geofence[]>(mockGeofences);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
-  const [useMockData, setUseMockData] = useState(false); // Default to real backend data
+  const [useMockData, setUseMockData] = useState(false); // Default to REAL backend data (MQTT simulator)
   const [alertFilter, setAlertFilter] = useState<AlertFilter>('all');
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
   const [sosActive, setSosActive] = useState(false);
   const [sosEvent, setSosEvent] = useState<SOSEvent | null>(null);
-  const [backendUrl, setBackendUrl] = useState('ws://localhost:3001');
+  const [backendUrl, setBackendUrl] = useState(
+    import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001'
+  );
   const [focusedVehicleId, setFocusedVehicleId] = useState<string | null>(null);
   const mockIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -85,27 +87,29 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         setConnectionStatus('disconnected');
       });
 
-      // Listen for position updates (both 'position' and 'position_update' events)
-      socket.on('position', (data: any) => {
+      // Listen for position updates from MQTT simulator (backend broadcasts as 'position_update')
+      socket.on('position_update', (data: { vehicleId: string; lat: number; lng: number; speed: number; heading: number; proximityWarning?: boolean; insideFence?: boolean }) => {
+        console.log('📡 Position update:', data.vehicleId, data.lat, data.lng);
         setVehicles(prev => {
-          const idx = prev.findIndex(v => v.id === data.trackerId);
+          const idx = prev.findIndex(v => v.id === data.vehicleId);
           
           // If vehicle doesn't exist, create it from the incoming data
           if (idx === -1) {
             const newVehicle: Vehicle = {
-              id: data.trackerId,
-              name: `${data.trackerId}`,
+              id: data.vehicleId,
+              name: `${data.vehicleId}`,
               lat: data.lat || 0,
               lng: data.lng || 0,
               speed: data.speed || 0,
               heading: data.heading || 0,
-              status: data.status || 'normal',
-              speedViolation: data.speeding || false,
+              status: 'normal',
+              speedViolation: false,
               proximityWarning: data.proximityWarning || false,
               insideFence: data.insideFence !== false,
               lastUpdate: new Date().toISOString(),
               online: true,
             };
+            console.log('✅ New vehicle added:', newVehicle.id);
             return [...prev, newVehicle];
           }
           
@@ -117,19 +121,52 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             lng: data.lng,
             speed: data.speed,
             heading: data.heading,
-            status: data.status,
-            speedViolation: data.speeding,
-            proximityWarning: data.proximityWarning,
-            insideFence: data.insideFence,
+            proximityWarning: data.proximityWarning || false,
+            insideFence: data.insideFence !== false,
             lastUpdate: new Date().toISOString(),
           };
           return updated;
         });
       });
 
-      socket.on('position_update', (data: any) => {
-        // Handle alternate event name
-        socket.emit('position', data);
+      // Also listen for 'position' for backward compatibility
+      socket.on('position', (data: any) => {
+        console.log('📡 Position (legacy):', data);
+        setVehicles(prev => {
+          const vehicleId = data.vehicleId || data.trackerId;
+          const idx = prev.findIndex(v => v.id === vehicleId);
+          
+          if (idx === -1) {
+            const newVehicle: Vehicle = {
+              id: vehicleId,
+              name: `${vehicleId}`,
+              lat: data.lat || 0,
+              lng: data.lng || 0,
+              speed: data.speed || 0,
+              heading: data.heading || 0,
+              status: 'normal',
+              speedViolation: false,
+              proximityWarning: data.proximityWarning || false,
+              insideFence: data.insideFence !== false,
+              lastUpdate: new Date().toISOString(),
+              online: true,
+            };
+            return [...prev, newVehicle];
+          }
+          
+          const updated = [...prev];
+          updated[idx] = {
+            ...updated[idx],
+            lat: data.lat,
+            lng: data.lng,
+            speed: data.speed,
+            heading: data.heading,
+            proximityWarning: data.proximityWarning || false,
+            insideFence: data.insideFence !== false,
+            lastUpdate: new Date().toISOString(),
+          };
+          return updated;
+        });
       });
 
       // Listen for alerts

@@ -17,6 +17,10 @@ import { getParkCenter, getParkBounds, isPointInBoundary } from '@/lib/boundaryU
 import { PARK_BOUNDARY } from '@/data/parkBoundary';
 import { loadGeoData, type LoadedGeoData, type GeoJsonFeature, type GeoJsonFeatureCollection } from '@/data/geoData/accurate';
 import { useToast } from '@/components/ui/use-toast';
+import { MapLayerControl } from '@/components/dashboard/MapLayerControl';
+import type { LayerState } from '@/components/dashboard/MapLayerControl';
+
+
 
 // Type alias for geometry types
 interface GeoJsonLineString {
@@ -76,6 +80,77 @@ function createVehicleIcon(status: string, proximityWarning?: boolean, speedViol
     iconAnchor: [14, 14],
   });
 }
+
+function getPoiType(feature: GeoJsonFeature): 'camp' | 'gate' | 'fuel' | 'ranger' | 'viewpoint' | 'other' {
+  const props = feature.properties as Record<string, unknown> | undefined;
+  if (!props) return 'other';
+
+  // Fuel: amenity=fuel (or OSM power variants)
+  const amenity = props.amenity as string | undefined;
+  if (amenity === 'fuel') return 'fuel';
+
+  // Gates / barriers
+  const barrier = props.barrier as string | undefined;
+  if (
+    barrier === 'gate' ||
+    barrier === 'toll_booth' ||
+    barrier === 'lift_gate' ||
+    barrier === 'toll_booth' ||
+    barrier === 'checkpoint'
+  ) {
+    return 'gate';
+  }
+
+  // Ranger station / KWS / police-type points
+  const amenityRanger = (props.amenity as string | undefined) ?? undefined;
+  if (amenityRanger === 'ranger_station') return 'ranger';
+
+  // Camp / lodge / camp sites
+  const tourism = props.tourism as string | undefined;
+  if (tourism === 'camp_site' || tourism === 'hotel') return 'camp';
+
+  // Viewpoints
+  if (tourism === 'viewpoint') return 'viewpoint';
+
+  return 'other';
+}
+
+function createPoiIcon(poiType: 'camp' | 'gate' | 'fuel' | 'ranger' | 'viewpoint' | 'other') {
+  const config: Record<string, { border: string; bg: string; glyph: string }> = {
+    camp: { border: '#22c55e', bg: 'rgba(34,197,94,0.18)', glyph: '🏕️' },
+    gate: { border: '#f59e0b', bg: 'rgba(245,158,11,0.18)', glyph: '🚧' },
+    fuel: { border: '#06b6d4', bg: 'rgba(6,182,212,0.18)', glyph: '⛽' },
+    ranger: { border: '#a855f7', bg: 'rgba(168,85,247,0.18)', glyph: '🛡️' },
+    viewpoint: { border: '#3b82f6', bg: 'rgba(59,130,246,0.18)', glyph: '🧭' },
+    other: { border: '#94a3b8', bg: 'rgba(148,163,184,0.18)', glyph: '•' },
+  };
+
+  const c = config[poiType];
+
+  return L.divIcon({
+    className: '',
+    html: `
+      <div
+        style="
+          width:28px;
+          height:28px;
+          border-radius:50%;
+          border:3px solid ${c.border};
+          background:${c.bg};
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          font-size:14px;
+          line-height:1;
+        "
+      >${c.glyph}</div>
+    `,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -10],
+  });
+}
+
 
 function MapUpdater({ focusedVehicleId }: { focusedVehicleId: string | null }) {
   const map = useMap();
@@ -245,40 +320,64 @@ function shrinkPolygon(polygon: Array<[number, number]>, bufferDeg: number): Arr
 
 export function LiveMap() {
   const { vehicles, setSelectedVehicle, selectedVehicle, focusedVehicleId } = useDashboard();
-  const [geoData, setGeoData] = useState<LoadedGeoData | null>(null);
+  // Map layer toggles (frontend-only; default enabled)
+  const [layers, setLayers] = useState<LayerState>({
+    boundary: true,
+    proximity: true,
+    riverBuffers: true,
+    rivers: true,
+    majorRoads: true,
+    minorRoads: true,
+    pois: false,
+
+    poiCamps: true,
+    poiGates: true,
+    poiFuel: true,
+    poiRangers: true,
+    poiViewpoints: true,
+
+    vehicleTrails: false,
+  });
+
+  // Initialize with empty data so map renders immediately
+  const [geoData, setGeoData] = useState<LoadedGeoData>({
+    boundary: { type: 'FeatureCollection', features: [] },
+    majorRoads: { type: 'FeatureCollection', features: [] },
+    minorRoads: { type: 'FeatureCollection', features: [] },
+    waterLines: { type: 'FeatureCollection', features: [] },
+    waterPolygons: { type: 'FeatureCollection', features: [] },
+    pois: { type: 'FeatureCollection', features: [] },
+  });
   const { toast } = useToast();
 
+  // Load geoData in background, but show map immediately
   useEffect(() => {
     loadGeoData()
       .then((data) => {
+        console.log('✅ GeoData loaded successfully');
         setGeoData(data);
       })
       .catch((error) => {
-        console.error('Failed to load geo data:', error);
-        toast({
-          title: "Map Data Error",
-          description: "Could not load geographic data. Map features disabled.",
-          variant: "destructive",
-        });
+        console.error('⚠️  GeoData load failed:', error);
+        // Map still works with empty data
       });
   }, []);
   
   const proximityPolygon = useMemo(() => 
-    shrinkPolygon(PARK_BOUNDARY as Array<[number, number]>, PROXIMITY_BUFFER_KM / 111), // 150m / 111km per degree = ~0.00135 degrees
+    shrinkPolygon(PARK_BOUNDARY as Array<[number, number]>, PROXIMITY_BUFFER_KM / 111),
   []);
 
-  // Geo data logging moved to loadGeoData()
+  // Conditional layer rendering helper
+  const show = layers;
 
-  if (!geoData) {
-    return (
-      <div className="flex items-center justify-center h-full bg-slate-900 text-white">
-        <div className="text-lg">Loading map data...</div>
-      </div>
-    );
-  }
+  const onLayersChange = (next: LayerState) => {
+    setLayers(next);
+  };
 
   return (
-    <div className="flex-1 relative">
+    <div className="relative h-full w-full">
+      <MapLayerControl onChange={onLayersChange} />
+
       <MapContainer 
         center={PARK_CENTER} 
         zoom={10} 
@@ -293,61 +392,194 @@ export function LiveMap() {
         <MapUpdater focusedVehicleId={focusedVehicleId} />
         
         {/* 🔴 Proximity warning zone (inner buffer - yellow fill) */}
-        <Polygon 
-          positions={proximityPolygon} 
-          pathOptions={{ 
-            color: '#f59e0b',        
-            weight: 2,               
-            fillColor: '#fbbf24',
-            fillOpacity: 0.08,       
-            dashArray: '8 4'        
-          }} 
-        />
+        {show.proximity && (
+          <Polygon 
+            positions={proximityPolygon} 
+            pathOptions={{ 
+              color: '#f59e0b',        
+              weight: 2,               
+              fillColor: '#fbbf24',
+              fillOpacity: 0.08,       
+              dashArray: '8 4'        
+            }} 
+          />
+        )}
         
         {/* 🚧 Park boundary - HIGH VISIBILITY */}
-        <Polygon 
-          positions={PARK_BOUNDARY} 
-          pathOptions={{ 
-            color: '#ef4444',
-            weight: 4,               
-            fillOpacity: 0.02,       
-            dashArray: '12 6'        
-          }} 
-        />
+        {show.boundary && (
+          <Polygon 
+            positions={PARK_BOUNDARY} 
+            pathOptions={{ 
+              color: '#ef4444',
+              weight: 4,               
+              fillOpacity: 0.02,       
+              dashArray: '12 6'        
+            }} 
+          />
+        )}
         
-{/* 🟡 River buffers - YELLOW for maximum visibility */}
-        <GeoJsonPolygonLayer 
-          data={geoData!.waterPolygons} 
-          color="#FFD700" 
-          fillOpacity={0.5} 
-          label="River Buffer" 
-        />
+        {/* 🟡 River buffers - YELLOW for maximum visibility */}
+        {show.riverBuffers && (
+          <GeoJsonPolygonLayer 
+            data={geoData.waterPolygons} 
+            color="#FFD700" 
+            fillOpacity={0.5} 
+            label="River Buffer" 
+          />
+        )}
         
         {/* 🌊 Rivers - CYAN for maximum visibility */}
-        <GeoJsonLineLayer 
-          data={geoData!.waterLines} 
-          color="#00FFFF" 
-          weight={5} 
-          label="River" 
-        />
+        {show.rivers && (
+          <GeoJsonLineLayer 
+            data={geoData.waterLines} 
+            color="#00FFFF" 
+            weight={5} 
+            label="River" 
+          />
+        )}
         
         {/* 🟢 Major Routes - RED for maximum visibility */}
-        <GeoJsonLineLayer 
-          data={geoData!.majorRoads} 
-          color="#FF0000" 
-          weight={6} 
-          label="Major Route" 
-        />
+        {show.majorRoads && (
+          <GeoJsonLineLayer 
+            data={geoData.majorRoads} 
+            color="#FF0000" 
+            weight={6} 
+            label="Major Route" 
+          />
+        )}
         
         {/* ⚪ Minor Routes - ORANGE for maximum visibility */}
-        <GeoJsonLineLayer 
-          data={geoData!.minorRoads} 
-          color="#FF6600" 
-          weight={4} 
-          label="Minor Route" 
-        />
+        {show.minorRoads && (
+          <GeoJsonLineLayer 
+            data={geoData.minorRoads} 
+            color="#FF6600" 
+            weight={4} 
+            label="Minor Route" 
+          />
+        )}
         
-        {/* 🚗 Vehicle markers */}
+        {/* 🧭 POIs (split into layers) */}
+        {show.poiCamps &&
+          geoData.pois.features
+            .filter((f) => getPoiType(f) === 'camp')
+            .map((feature, idx) => {
+              const geom = feature.geometry as { type: 'Point'; coordinates: number[] };
+              const coords = geom?.coordinates;
+              if (!geom || geom.type !== 'Point' || !Array.isArray(coords) || coords.length < 2) return null;
+              const lng = coords[0];
+              const lat = coords[1];
+              const poiType = 'camp' as const;
+
+              return (
+                <Marker key={`poi-camp-${idx}`} position={[lat, lng]} icon={createPoiIcon(poiType)}>
+                  <Popup>
+                    <div className="text-xs font-mono text-gray-900">
+                      <div className="font-bold mb-1">{String((feature.properties as Record<string, unknown>)?.name || `Camp #${idx + 1}`)}</div>
+                      <div className="text-[11px] text-muted-foreground">Type: {poiType}</div>
+                    </div>
+                  </Popup>
+                </Marker>
+              );
+            })}
+
+        {show.poiGates &&
+          geoData.pois.features
+            .filter((f) => getPoiType(f) === 'gate')
+            .map((feature, idx) => {
+              const geom = feature.geometry as { type: 'Point'; coordinates: number[] };
+              const coords = geom?.coordinates;
+              if (!geom || geom.type !== 'Point' || !Array.isArray(coords) || coords.length < 2) return null;
+              const lng = coords[0];
+              const lat = coords[1];
+              const poiType = 'gate' as const;
+
+              return (
+                <Marker key={`poi-gate-${idx}`} position={[lat, lng]} icon={createPoiIcon(poiType)}>
+                  <Popup>
+                    <div className="text-xs font-mono text-gray-900">
+                      <div className="font-bold mb-1">{String((feature.properties as Record<string, unknown>)?.name || `Gate #${idx + 1}`)}</div>
+                      <div className="text-[11px] text-muted-foreground">Type: {poiType}</div>
+                    </div>
+                  </Popup>
+                </Marker>
+              );
+            })}
+
+        {show.poiFuel &&
+          geoData.pois.features
+            .filter((f) => getPoiType(f) === 'fuel')
+            .map((feature, idx) => {
+              const geom = feature.geometry as { type: 'Point'; coordinates: number[] };
+              const coords = geom?.coordinates;
+              if (!geom || geom.type !== 'Point' || !Array.isArray(coords) || coords.length < 2) return null;
+              const lng = coords[0];
+              const lat = coords[1];
+              const poiType = 'fuel' as const;
+
+              return (
+                <Marker key={`poi-fuel-${idx}`} position={[lat, lng]} icon={createPoiIcon(poiType)}>
+                  <Popup>
+                    <div className="text-xs font-mono text-gray-900">
+                      <div className="font-bold mb-1">{String((feature.properties as Record<string, unknown>)?.name || `Fuel #${idx + 1}`)}</div>
+                      <div className="text-[11px] text-muted-foreground">Type: {poiType}</div>
+                    </div>
+                  </Popup>
+                </Marker>
+              );
+            })}
+
+        {show.poiRangers &&
+          geoData.pois.features
+            .filter((f) => getPoiType(f) === 'ranger')
+            .map((feature, idx) => {
+              const geom = feature.geometry as { type: 'Point'; coordinates: number[] };
+              const coords = geom?.coordinates;
+              if (!geom || geom.type !== 'Point' || !Array.isArray(coords) || coords.length < 2) return null;
+              const lng = coords[0];
+              const lat = coords[1];
+              const poiType = 'ranger' as const;
+
+              return (
+                <Marker key={`poi-ranger-${idx}`} position={[lat, lng]} icon={createPoiIcon(poiType)}>
+                  <Popup>
+                    <div className="text-xs font-mono text-gray-900">
+                      <div className="font-bold mb-1">{String((feature.properties as Record<string, unknown>)?.name || `Ranger #${idx + 1}`)}</div>
+                      <div className="text-[11px] text-muted-foreground">Type: {poiType}</div>
+                    </div>
+                  </Popup>
+                </Marker>
+              );
+            })}
+
+        {show.poiViewpoints &&
+          geoData.pois.features
+            .filter((f) => getPoiType(f) === 'viewpoint')
+            .map((feature, idx) => {
+              const geom = feature.geometry as { type: 'Point'; coordinates: number[] };
+              const coords = geom?.coordinates;
+              if (!geom || geom.type !== 'Point' || !Array.isArray(coords) || coords.length < 2) return null;
+              const lng = coords[0];
+              const lat = coords[1];
+              const poiType = 'viewpoint' as const;
+
+              return (
+                <Marker key={`poi-view-${idx}`} position={[lat, lng]} icon={createPoiIcon(poiType)}>
+                  <Popup>
+                    <div className="text-xs font-mono text-gray-900">
+                      <div className="font-bold mb-1">{String((feature.properties as Record<string, unknown>)?.name || `View #${idx + 1}`)}</div>
+                      <div className="text-[11px] text-muted-foreground">Type: {poiType}</div>
+                    </div>
+                  </Popup>
+                </Marker>
+              );
+            })}
+
+
+
+
+
+
+
         {/* 🚗 Vehicle markers */}
         {vehicles.map((v) => (
           <Marker 

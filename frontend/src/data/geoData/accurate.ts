@@ -17,12 +17,16 @@ export type GeoJsonFeatureCollection = {
 };
 
 // Bounding box for Masai Mara (Kenya only)
+// Bounds used to filter PoIs/roads/water into the Masai Mara area.
+// NOTE: expanded slightly so main gate markers (e.g. Musiara/Oloolaimutia/Klein's)
+// are included in the rendered POI set.
 const MARA_BOUNDS = {
-  minLat: -1.75,
-  maxLat: -1.35,
-  minLng: 34.75,
-  maxLng: 35.35
+  minLat: -1.90,
+  maxLat: -1.10,
+  minLng: 34.70,
+  maxLng: 35.45
 };
+
 
 function isInMaraBounds(coords: number[][]): boolean {
   if (!coords || coords.length === 0) return false;

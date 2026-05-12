@@ -15,6 +15,7 @@ export const LoginPage: React.FC = () => {
     setLocalError('');
     try {
       await login(email, password);
+      // Redirect is handled by route protection based on AuthContext user state.
       navigate('/dashboard');
     } catch (err: any) {
       setLocalError(err.response?.data?.error || 'Login failed');

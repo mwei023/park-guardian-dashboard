@@ -1,7 +1,13 @@
 import React, { createContext, useState, useContext, useEffect, ReactNode } from 'react';
 import axios from 'axios';
 
-const API_BASE = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
+const API_BASE = import.meta.env.VITE_BACKEND_URL || '';
+
+const apiUrl = (path: string) => {
+  // If VITE_BACKEND_URL is set, use absolute URL.
+  // Otherwise fall back to same-origin relative calls (works with a dev/proxy setup).
+  return API_BASE ? `${API_BASE}${path}` : path;
+};
 
 export interface User {
   id: string;
@@ -52,11 +58,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           });
           setUser(response.data);
           setAccessToken(token);
-        } catch (err: any) {
+        } catch (err: unknown) {
           localStorage.removeItem('accessToken');
           localStorage.removeItem('refreshToken');
           setUser(null);
         }
+
       }
       setLoading(false);
     };
@@ -64,40 +71,53 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     checkAuth();
   }, []);
 
-  const register = async (fullName: string, email: string, phone: string, password: string, role: string = 'ranger') => {
+  const register = async (
+    fullName: string,
+    email: string,
+    phone: string,
+    password: string,
+    role: string = 'ranger'
+  ) => {
     setError(null);
+    if (!API_BASE) {
+      throw new Error('Missing VITE_BACKEND_URL');
+    }
     try {
-      await axios.post(`${API_BASE}/api/auth/register`, {
+      await axios.post(`${apiUrl('/api/auth/register')}`, {
         fullName,
         email,
         phone,
         password,
         role
       });
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.error || err.message;
+    } catch (err: unknown) {
+      const anyErr = err as { response?: { data?: { error?: string } }; message?: string };
+      const errorMsg = anyErr?.response?.data?.error || anyErr?.message || 'Registration failed';
       setError(errorMsg);
       throw err;
     }
   };
 
+
   const login = async (email: string, password: string) => {
     setError(null);
     try {
-      const response = await axios.post(`${API_BASE}/api/auth/login`, { email, password });
+      const response = await axios.post(`${apiUrl('/api/auth/login')}`, { email, password });
       const { accessToken, refreshToken, user: userData } = response.data;
-      
+
       localStorage.setItem('accessToken', accessToken);
       localStorage.setItem('refreshToken', refreshToken);
       setAccessToken(accessToken);
       setRefreshTokenValue(refreshToken);
       setUser(userData);
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.error || err.message;
+    } catch (err: unknown) {
+      const anyErr = err as { response?: { data?: { error?: string } }; message?: string };
+      const errorMsg = anyErr?.response?.data?.error || anyErr?.message || 'Login failed';
       setError(errorMsg);
       throw err;
     }
   };
+
 
   const logout = () => {
     localStorage.removeItem('accessToken');
@@ -110,60 +130,69 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const verifyEmail = async (email: string, token: string) => {
     setError(null);
     try {
-      await axios.post(`${API_BASE}/api/auth/verify-email`, { email, token });
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.error || err.message;
+      await axios.post(`${apiUrl('/api/auth/verify-email')}`, { email, token });
+    } catch (err: unknown) {
+      const anyErr = err as { response?: { data?: { error?: string } }; message?: string };
+      const errorMsg = anyErr?.response?.data?.error || anyErr?.message || 'Verification failed';
       setError(errorMsg);
       throw err;
     }
   };
+
 
   const resendVerificationToken = async (email: string): Promise<string> => {
     setError(null);
     try {
-      const response = await axios.post(`${API_BASE}/api/auth/resend-verification`, { email });
+      const response = await axios.post(`${apiUrl('/api/auth/resend-verification')}`, { email });
       return response.data.token;
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.error || err.message;
+    } catch (err: unknown) {
+      const anyErr = err as { response?: { data?: { error?: string } }; message?: string };
+      const errorMsg = anyErr?.response?.data?.error || anyErr?.message || 'Resend verification failed';
       setError(errorMsg);
       throw err;
     }
   };
+
 
   const forgotPassword = async (email: string): Promise<string> => {
     setError(null);
     try {
-      const response = await axios.post(`${API_BASE}/api/auth/forgot-password`, { email });
+      const response = await axios.post(`${apiUrl('/api/auth/forgot-password')}`, { email });
       return response.data.token;
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.error || err.message;
+    } catch (err: unknown) {
+      const anyErr = err as { response?: { data?: { error?: string } }; message?: string };
+      const errorMsg = anyErr?.response?.data?.error || anyErr?.message || 'Password reset failed';
       setError(errorMsg);
       throw err;
     }
   };
+
 
   const resetPassword = async (email: string, token: string, newPassword: string) => {
     setError(null);
     try {
-      await axios.post(`${API_BASE}/api/auth/reset-password`, { email, token, newPassword });
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.error || err.message;
+      await axios.post(`${apiUrl('/api/auth/reset-password')}`, { email, token, newPassword });
+    } catch (err: unknown) {
+      const anyErr = err as { response?: { data?: { error?: string } }; message?: string };
+      const errorMsg = anyErr?.response?.data?.error || anyErr?.message || 'Password reset failed';
       setError(errorMsg);
       throw err;
     }
   };
 
+
   const refreshToken = async (refreshTokenVal: string) => {
     try {
-      const response = await axios.post(`${API_BASE}/api/auth/refresh`, { refreshToken: refreshTokenVal });
+      const response = await axios.post(`${apiUrl('/api/auth/refresh')}`, { refreshToken: refreshTokenVal });
       const { accessToken } = response.data;
       localStorage.setItem('accessToken', accessToken);
       setAccessToken(accessToken);
-    } catch (err: any) {
+    } catch (err: unknown) {
       logout();
       throw err;
     }
   };
+
 
   return (
     <AuthContext.Provider
