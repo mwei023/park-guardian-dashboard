@@ -1,24 +1,38 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { MapPin, Mail, Lock, AlertCircle } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const { login, error, loading } = useAuth();
+  const { login, error, loading, user } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [localError, setLocalError] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  // After login, AuthContext.user updates asynchronously; redirect once we have the user.
+  useEffect(() => {
+    if (loading) return;
+    if (!user) return;
+    if (!user.isApproved || !user.isVerified) return;
+
+    if (user.role === 'driver') {
+      navigate('/driver/status');
+    } else {
+      navigate('/dashboard');
+    }
+  }, [user, loading, navigate]);
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLocalError('');
+
     try {
       await login(email, password);
-      // Redirect is handled by route protection based on AuthContext user state.
-      navigate('/dashboard');
-    } catch (err: any) {
-      setLocalError(err.response?.data?.error || 'Login failed');
+      // Redirect handled by useEffect once `user` is updated.
+    } catch (err: unknown) {
+      const anyErr = err as { response?: { data?: { error?: string } }; message?: string };
+      setLocalError(anyErr?.response?.data?.error || anyErr?.message || 'Login failed');
     }
   };
 
@@ -108,3 +122,4 @@ export const LoginPage: React.FC = () => {
     </div>
   );
 };
+

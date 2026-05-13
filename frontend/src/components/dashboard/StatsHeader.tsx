@@ -1,6 +1,7 @@
 import { useDashboard } from '@/contexts/DashboardContext';
 import { Car, AlertTriangle, Clock, Radio, Wifi, WifiOff, Activity } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import logo from '@/../public/logo_full_transparent.png';
 
 export function StatsHeader() {
   const { stats, connectionStatus, useMockData, setUseMockData } = useDashboard();
@@ -9,8 +10,12 @@ export function StatsHeader() {
     <header className="h-14 border-b border-border bg-card flex items-center justify-between px-4 gap-4 shrink-0">
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2">
-          <Activity className="h-5 w-5 text-primary" />
-          <span className="font-bold text-sm tracking-tight">PARK SAFETY</span>
+          <img 
+    src="/logo_circular_512.png" 
+    alt="ParkSafe" 
+    className="h-8 w-8 object-contain"
+  />
+  <span className="font-bold text-sm tracking-tight">PARK SAFETY</span>
         </div>
         {useMockData && (
           <Badge variant="outline" className="border-warning text-warning text-[10px] font-mono">

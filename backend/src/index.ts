@@ -9,6 +9,15 @@ import jwt from 'jsonwebtoken';
 import { loadGeofencesFromDb } from './mqtt';
 
 import { AuthService } from './auth';
+import {
+  initMqttClient,
+  loadGeofencesFromDb,
+  loadRuntimeSettings,
+  getRuntimeSettings,
+  applyRuntimeSettings,
+  RuntimeSystemSettings,
+} from './mqtt';
+
 
 
 
@@ -541,6 +550,91 @@ app.post(
   }
 );
 
+// ==================== SYSTEM SETTINGS ====================
+ 
+/**
+ * GET /api/system-settings
+ * Returns current runtime settings (what the backend is actually using right now).
+ * Accessible by admin and warden only.
+ */
+app.get(
+  '/api/system-settings',
+  authenticate,
+  requireRole(['admin', 'warden']),
+  async (_req: any, res: Response) => {
+    try {
+      // Return the live runtime values — always reflects what the engine is using
+      const current = getRuntimeSettings();
+      res.json(current);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+app.put(
+  '/api/system-settings',
+  authenticate,
+  requireRole(['admin', 'warden']),
+  async (req: any, res: Response) => {
+    try {
+      const incoming = req.body as Partial<RuntimeSystemSettings>;
+ 
+      // Validate — only accept known keys
+      const allowed: Array<keyof RuntimeSystemSettings> = [
+        'speed_limit_kmh',
+        'consecutive_breach_threshold',
+        'proximity_warning_meters',
+        'route_deviation_meters',
+        'mqtt_broker_url',
+        'alert_email_recipients',
+      ];
+ 
+      const invalid = Object.keys(incoming).filter(
+        (k) => !allowed.includes(k as keyof RuntimeSystemSettings)
+      );
+      if (invalid.length > 0) {
+        return res.status(400).json({ error: `Unknown setting keys: ${invalid.join(', ')}` });
+      }
+ 
+      // Persist each changed key to system_settings table
+      for (const [key, value] of Object.entries(incoming)) {
+        await pgPool.query(
+          `INSERT INTO system_settings (park_id, settings_key, settings_value, updated_by, updated_at)
+           VALUES (NULL, $1, $2::jsonb, $3, NOW())
+           ON CONFLICT (park_id, settings_key)
+           DO UPDATE SET
+             settings_value = EXCLUDED.settings_value,
+             updated_by     = EXCLUDED.updated_by,
+             updated_at     = NOW()`,
+          [key, JSON.stringify({ value }), req.user?.id ?? null]
+        );
+      }
+ 
+      // Hot-reload into running engine — no restart required
+      applyRuntimeSettings(incoming);
+ 
+      // Audit log
+      await pgPool
+        .query(
+          `INSERT INTO audit_log (user_id, action, details)
+           VALUES ($1, 'SYSTEM_SETTINGS_UPDATED', $2)`,
+          [req.user?.id ?? null, JSON.stringify(incoming)]
+        )
+        .catch(() => {}); // non-fatal if audit_log table doesn't exist yet
+ 
+      res.json({
+        message:  'Settings updated and applied immediately',
+        applied:  incoming,
+        current:  getRuntimeSettings(),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) =>
   res.json({ status: 'ok', timestamp: new Date() })
@@ -555,20 +649,22 @@ io.on('connection', (socket) => {
 // ==================== START SERVER ====================
 async function start() {
   try {
-
-
-
-    // Load geofences from DB and initialize MQTT
+    // 1. Load geofences from DB into PARK_BOUNDARY
     await loadGeofencesFromDb(pgPool);
-
-    // Tile38/ioredis is optional. Skip MQTT initialization during container bring-up
-    // if tile38 is not resolvable/reachable; this keeps auth/login functional.
-    // (MQTT/geofence logic can be enabled once infrastructure is stable.)
-    // initMqttClient(MQTT_URL, getTile38Client(), pgPool, io);
-
-
-
-
+ 
+    // 2. Load system settings from DB into runtime engine
+    //    This replaces all hardcoded thresholds with DB values.
+    await loadRuntimeSettings(pgPool);
+ 
+    // 3. Start MQTT subscriber (uncomment when Mosquitto is running)
+    //    initMqttClient(
+    //      process.env.MQTT_BROKER || 'mqtt://127.0.0.1:1883',
+    //      null,   // pass tile38 client here when available
+    //      pgPool,
+    //      io
+    //    );
+ 
+    // 4. Start HTTP server
     httpServer.listen(PORT, () => {
       console.log(`🚀 Backend running on http://0.0.0.0:${PORT}`);
     });
@@ -577,5 +673,4 @@ async function start() {
     process.exit(1);
   }
 }
-
 start();

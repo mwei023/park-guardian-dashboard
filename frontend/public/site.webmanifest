@@ -1,15 +1,13 @@
 {
   "name": "ParkSafe - Live Vehicle Tracking",
   "short_name": "ParkSafe",
-  "description": "Real-time park guardian operations — vehicle tracking, geofencing, and emergency response",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#000000",
   "theme_color": "#000000",
-  "orientation": "any",
   "icons": [
     {
-      "src": "/public/icon-512x512.png",
+      "src": "/icon-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable any"
