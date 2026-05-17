@@ -6,7 +6,7 @@ import cors from 'cors';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
 import jwt from 'jsonwebtoken';
-import { loadGeofencesFromDb } from './mqtt';
+//import { loadGeofencesFromDb } from './mqtt';
 
 import { AuthService } from './auth';
 import {
@@ -46,10 +46,21 @@ process.on('unhandledRejection', (reason: unknown) => {
 });
 
 const app = express();
-const httpServer = createServer(app);
-const io = new Server(httpServer, { cors: { origin: '*', methods: ['GET', 'POST'] } });
 
-app.use(cors());
+const httpServer = createServer(app);
+const io = new Server(httpServer, {
+  cors: {
+    origin: ['http://localhost:5173', 'http://127.0.0.1:5173'],
+    methods: ['GET', 'POST'],
+    credentials: true,
+  },
+});
+
+
+app.use(cors({
+  origin: ['http://localhost:5173', 'http://127.0.0.1:5173'],
+  credentials: true,
+}));
 app.use(express.json());
 
 // ==================== CONFIGURATION ====================
@@ -656,13 +667,13 @@ async function start() {
     //    This replaces all hardcoded thresholds with DB values.
     await loadRuntimeSettings(pgPool);
  
-    // 3. Start MQTT subscriber (uncomment when Mosquitto is running)
-    //    initMqttClient(
-    //      process.env.MQTT_BROKER || 'mqtt://127.0.0.1:1883',
-    //      null,   // pass tile38 client here when available
-    //      pgPool,
-    //      io
-    //    );
+    // 3. Start MQTT subscriber (enabled for demo)
+    initMqttClient(
+      process.env.MQTT_BROKER || 'mqtt://mosquitto:1883',
+      null, // pass tile38 client here when available
+      pgPool,
+      io
+    );
  
     // 4. Start HTTP server
     httpServer.listen(PORT, () => {

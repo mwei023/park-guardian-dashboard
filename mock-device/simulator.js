@@ -1,169 +1,221 @@
 // mock-device/simulator.js
 import mqtt from 'mqtt';
 
-const client = mqtt.connect('mqtt://localhost:1883');
-const vehicleId = process.argv[2] || 'TRK001';
-
-const GPS_NOISE_METERS = 5;
-const FOLLOW_ROUTE     = process.argv.includes('--route');
-const BREACH_TEST      = process.argv.includes('--breach');
-const SPEED_TEST       = process.argv.includes('--speed');
-
-// ── FIX 1: Correct Maasai Mara bounding box ──────────────────────────────────
-// Real bounds: S -1.95, W 34.87, N -1.05, E 35.62
-const BOUNDS = { minLat: -1.95, maxLat: -1.05, minLng: 34.87, maxLng: 35.62 };
-
-// ── FIX 2: Real GPS waypoints on actual Mara tracks ──────────────────────────
-// These follow the road network visible in your Overpass export.
-// Three named routes matching the real park road structure.
-const ROUTES = {
-  northLoop: [
-    [-1.2500, 35.0020],   // Musiara gate area
-    [-1.2800, 35.0300],   // northwest sector
-    [-1.3100, 35.0700],   // Mara River crossing
-    [-1.3400, 35.1100],   // central north
-    [-1.3200, 35.1600],   // Bila Shaka area
-    [-1.2900, 35.1900],   // northeast
-    [-1.2600, 35.2100],   // Rhino Ridge
-    [-1.2700, 35.2500],   // towards Talek
-    [-1.3100, 35.2700],   // Talek River
-    [-1.3500, 35.2400],   // south-east loop
-    [-1.4000, 35.2000],   // Keekorok direction
-    [-1.3700, 35.1500],   // central
-    [-1.3400, 35.1100],   // back to centre
-    [-1.3100, 35.0700],   // Mara River again
-    [-1.2800, 35.0300],   // return northwest
-    [-1.2500, 35.0020],   // back to Musiara
-  ],
-  southLoop: [
-    [-1.4100, 35.1900],   // Keekorok Lodge
-    [-1.4400, 35.2200],   // southeast
-    [-1.4700, 35.2500],   // Sekenani area
-    [-1.5000, 35.2800],   // eastern boundary
-    [-1.5200, 35.2500],   // south-east sector
-    [-1.5400, 35.2000],   // Sand River area
-    [-1.5200, 35.1500],   // south-central
-    [-1.4800, 35.1200],   // Mara Triangle east edge
-    [-1.4400, 35.1500],   // central south
-    [-1.4100, 35.1900],   // back to Keekorok
-  ],
-  maraTriangle: [
-    [-1.2200, 34.9200],   // Oloololo gate
-    [-1.2600, 34.9500],   // escarpment track
-    [-1.3000, 34.9800],   // Mara River west bank
-    [-1.3500, 35.0100],   // triangle centre
-    [-1.3900, 35.0300],   // south of triangle
-    [-1.4200, 34.9800],   // western edge
-    [-1.3800, 34.9400],   // back north along escarpment
-    [-1.3200, 34.9100],   // Serena area
-    [-1.2700, 34.9000],   // north-west
-    [-1.2200, 34.9200],   // back to Oloololo
-  ],
+// ─────────────────────────────────────────────────────────────
+// ⚙️ CONFIGURATION (Edit these values)
+// ─────────────────────────────────────────────────────────────
+const CONFIG = {
+  // MQTT Broker
+  mqttUrl: 'mqtt://127.0.0.1:1883',
+  
+  // Vehicle Identity
+  trackerId: 'TRK_SIM_01',
+  vehicleName: 'Safari-Van-01',
+  
+  // Starting Position (Maasai Mara - INSIDE boundary)
+  startLat: -1.4000,
+  startLng: 35.4000,
+  
+  // Movement Settings
+  updateIntervalMs: 3000,        // Publish every 3 seconds
+  maxSpeedKmh: 45,               // Normal max speed (under 50 km/h limit)
+  minSpeedKmh: 15,
+  movementRadiusKm: 2.0,         // How far vehicle wanders from start
+  
+  // Testing Modes (set ONE to true for testing)
+  testSpeeding: true,           // Set true to test speed alerts (>50 km/h)
+  testBreach: true,             // Set true to test geofence breach alerts
+  testOffline: false,            // Set true to simulate connection drops
 };
 
-// Pick route based on vehicleId so multiple simulators take different paths
-const routeKeys   = Object.keys(ROUTES);
-const routeKey    = routeKeys[parseInt(vehicleId.replace(/\D/g, '') || '0') % routeKeys.length];
-const routePoints = ROUTES[routeKey];
+// ─────────────────────────────────────────────────────────────
+// 🧭 Maasai Mara Boundary (for breach testing)
+// Format: [lat, lng] - simplified polygon
+// ─────────────────────────────────────────────────────────────
+const PARK_BOUNDARY = [
+  { lat: -1.9, lng: 35.0 }, { lat: -1.85, lng: 35.1 },
+  { lat: -1.8, lng: 35.2 }, { lat: -1.75, lng: 35.35 },
+  { lat: -1.7, lng: 35.5 }, { lat: -1.65, lng: 35.65 },
+  { lat: -1.6, lng: 35.8 }, { lat: -1.55, lng: 35.9 },
+  { lat: -1.45, lng: 35.95 }, { lat: -1.35, lng: 35.98 },
+  { lat: -1.25, lng: 36.0 }, { lat: -1.15, lng: 35.98 },
+  { lat: -1.1, lng: 35.9 }, { lat: -1.08, lng: 35.8 },
+  { lat: -1.1, lng: 35.65 }, { lat: -1.15, lng: 35.5 },
+  { lat: -1.25, lng: 35.35 }, { lat: -1.4, lng: 35.2 },
+  { lat: -1.55, lng: 35.1 }, { lat: -1.7, lng: 35.05 },
+  { lat: -1.8, lng: 35.0 }, { lat: -1.9, lng: 35.0 }
+];
 
-let routeIndex    = 0;
-let segmentT      = 0;          // 0–1 interpolation within current segment
-let prevLat       = routePoints[0][0];
-let prevLng       = routePoints[0][1];
-
-// ── FIX 3: Correct followRoute — pure return value, no side-effects on outer vars ──
-function followRoute() {
-  const current = routePoints[routeIndex];
-  const next    = routePoints[(routeIndex + 1) % routePoints.length];
-
-  // Advance interpolation
-  segmentT += 0.04 + Math.random() * 0.02;   // variable speed feel
-
-  if (segmentT >= 1) {
-    segmentT = 0;
-    routeIndex = (routeIndex + 1) % routePoints.length;
-  }
-
-  const lat = current[0] + (next[0] - current[0]) * segmentT;
-  const lng = current[1] + (next[1] - current[1]) * segmentT;
-  return { lat, lng };
-}
-
-// ── FIX 5: Heading from actual direction of travel ────────────────────────────
-function calcHeading(fromLat, fromLng, toLat, toLng) {
-  const dLng = toLng - fromLng;
-  const dLat = toLat - fromLat;
-  const deg  = Math.atan2(dLng, dLat) * (180 / Math.PI);
-  return (deg + 360) % 360;
-}
-
-// GPS noise — same formula, kept correct
-function addGpsNoise(lat, lng, meters) {
-  const latNoise = (Math.random() - 0.5) * 2 * (meters / 111000);
-  const lngNoise = (Math.random() - 0.5) * 2 * (meters / (111000 * Math.cos(lat * Math.PI / 180)));
-  return { lat: lat + latNoise, lng: lng + lngNoise };
-}
-
-// Random walk fallback (non-route mode)
-let rwLat = -1.45, rwLng = 35.15;
-
-client.on('connect', () => {
-  console.log(`🚗 ${vehicleId} connected | route: ${routeKey} | mode: ${BREACH_TEST ? 'breach' : FOLLOW_ROUTE ? 'route' : SPEED_TEST ? 'speed' : 'random'}`);
-
-  setInterval(() => {
-    let baseLat, baseLng;
-
-    if (BREACH_TEST) {
-      // ── FIX 6: Coords clearly outside the real boundary ────────────────────
-      // Nairobi direction — definitely outside Mara
-      baseLat = -0.80 + (Math.random() - 0.5) * 0.05;
-      baseLng = 36.80 + (Math.random() - 0.5) * 0.05;
-
-    } else if (FOLLOW_ROUTE) {
-      const pos = followRoute();
-      baseLat = pos.lat;
-      baseLng = pos.lng;
-
-    } else {
-      // Random walk clamped to real Mara bounds
-      rwLat += (Math.random() - 0.5) * 0.008;
-      rwLng += (Math.random() - 0.5) * 0.008;
-      // ── FIX 1: Use correct bounds ──────────────────────────────────────────
-      rwLat = Math.max(BOUNDS.minLat, Math.min(BOUNDS.maxLat, rwLat));
-      rwLng = Math.max(BOUNDS.minLng, Math.min(BOUNDS.maxLng, rwLng));
-      baseLat = rwLat;
-      baseLng = rwLng;
-    }
-
-    const noisy = addGpsNoise(baseLat, baseLng, GPS_NOISE_METERS);
-
-    // ── FIX 5: Real heading from movement delta ───────────────────────────────
-    const heading = calcHeading(prevLat, prevLng, noisy.lat, noisy.lng);
-    prevLat = noisy.lat;
-    prevLng = noisy.lng;
-
-    // ── FIX 4: Speed that actually exercises the 50 km/h alert ───────────────
-    let speed;
-    if (SPEED_TEST) {
-      // Ramp up and down around the limit to test alert firing and clearing
-      speed = 30 + Math.abs(Math.sin(Date.now() / 8000)) * 40; // 30–70 km/h wave
-    } else {
-      // Realistic game-drive speed: 15–45 km/h, occasional burst
-      speed = 15 + Math.random() * 30 + (Math.random() < 0.1 ? 20 : 0);
-    }
-
-    const payload = JSON.stringify({
-      lat:       noisy.lat,
-      lng:       noisy.lng,
-      speed:     Math.round(speed * 10) / 10,
-      heading:   Math.round(heading),
-      timestamp: new Date().toISOString(),
-    });
-
-    client.publish(`park/vehicles/${vehicleId}/location`, payload);
-    console.log(`📡 ${vehicleId} [${routeKey}] ${noisy.lat.toFixed(5)}, ${noisy.lng.toFixed(5)} | ${speed.toFixed(0)} km/h | hdg ${Math.round(heading)}°`);
-
-  }, 3000);
+// ─────────────────────────────────────────────────────────────
+// 📡 MQTT Client Setup
+// ─────────────────────────────────────────────────────────────
+const client = mqtt.connect(CONFIG.mqttUrl, {
+  clientId: `${CONFIG.trackerId}_${Math.random().toString(16).slice(2, 8)}`,
+  keepalive: 60,
+  reconnectPeriod: 3000,
+  connectTimeout: 10000
 });
 
-process.on('SIGINT', () => { console.log('\n🛑 Stopping simulator'); client.end(); process.exit(0); });
+// Current state
+let currentLat = CONFIG.startLat;
+let currentLng = CONFIG.startLng;
+let currentHeading = Math.random() * 360;
+let isInsideBoundary = true;
+
+// ─────────────────────────────────────────────────────────────
+// 🔧 Helper Functions
+// ─────────────────────────────────────────────────────────────
+
+// Convert km to degrees (approximate at equator)
+function kmToDegrees(km) {
+  return km / 111.0;
+}
+
+// Check if point is inside park boundary (ray-casting algorithm)
+function isPointInBoundary(lat, lng) {
+  let inside = false;
+  const boundary = PARK_BOUNDARY.map(p => [p.lat, p.lng]);
+  
+  for (let i = 0, j = boundary.length - 1; i < boundary.length; j = i++) {
+    const [yi, xi] = boundary[i];
+    const [yj, xj] = boundary[j];
+    
+    const intersect = ((yi > lat) !== (yj > lat)) &&
+      (lng < (xj - xi) * (lat - yi) / (yj - yi + 0.0000001) + xi);
+    
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+// Generate realistic random movement
+function calculateNextPosition() {
+  // Random direction change (±15 degrees)
+  currentHeading += (Math.random() - 0.5) * 30;
+  if (currentHeading < 0) currentHeading += 360;
+  if (currentHeading >= 360) currentHeading -= 360;
+  
+  // Random speed within limits
+  let speed = CONFIG.minSpeedKmh + Math.random() * (CONFIG.maxSpeedKmh - CONFIG.minSpeedKmh);
+  
+  // Override for testing modes
+  if (CONFIG.testSpeeding) {
+   speed = 55 + Math.random() * 15; // 55-70 km/h // 55-75 km/h (over limit)
+  }
+  
+  // Calculate distance moved this interval (km)
+  const distanceKm = (speed / 3600) * (CONFIG.updateIntervalMs / 1000);
+  const distanceDeg = kmToDegrees(distanceKm);
+  
+  // Update position
+  const rad = currentHeading * (Math.PI / 180);
+  let newLat = currentLat + distanceDeg * Math.cos(rad);
+  let newLng = currentLng + distanceDeg * Math.sin(rad) / Math.cos(currentLat * Math.PI / 180);
+  
+  // Keep within movement radius (unless testing breach)
+  if (!CONFIG.testBreach) {
+    const dx = newLng - CONFIG.startLng;
+    const dy = newLat - CONFIG.startLat;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    const maxDeg = kmToDegrees(CONFIG.movementRadiusKm);
+    
+    if (dist > maxDeg) {
+      // Bounce back toward center
+      const angle = Math.atan2(dy, dx);
+      newLat = CONFIG.startLat + maxDeg * 0.9 * Math.cos(angle);
+      newLng = CONFIG.startLng + maxDeg * 0.9 * Math.sin(angle) / Math.cos(CONFIG.startLat * Math.PI / 180);
+    }
+  }
+  
+  // For breach testing: force outside boundary after 10 updates
+  if (CONFIG.testBreach && global.updateCount > 10) {
+    newLat = -1.95; // Outside boundary (south)
+    newLng = 35.4;
+  }
+  
+  return { lat: newLat, lng: newLng, speed: parseFloat(speed.toFixed(1)) };
+}
+
+// Build payload matching backend expectations
+function buildPayload(lat, lng, speed) {
+  return JSON.stringify({
+    lat: parseFloat(lat.toFixed(6)),
+    lng: parseFloat(lng.toFixed(6)),
+    speed: speed,
+    heading: parseFloat(currentHeading.toFixed(1)),
+    timestamp: new Date().toISOString(),
+    vehicleName: CONFIG.vehicleName,
+    trackerId: CONFIG.trackerId
+  });
+}
+
+// ─────────────────────────────────────────────────────────────
+// 🔄 Main Loop
+// ─────────────────────────────────────────────────────────────
+global.updateCount = 0;
+
+function publishLocation() {
+  const { lat, lng, speed } = calculateNextPosition();
+  currentLat = lat;
+  currentLng = lng;
+  
+  const wasInside = isInsideBoundary;
+  isInsideBoundary = isPointInBoundary(lat, lng);
+  
+  const payload = buildPayload(lat, lng, speed);
+  const topic = `park/vehicles/${CONFIG.trackerId}/location`;
+  
+  client.publish(topic, payload, { qos: 1 }, (err) => {
+    if (err) {
+      console.error(`❌ Publish error: ${err.message}`);
+    } else {
+      const status = isInsideBoundary ? '✅ INSIDE' : '🚨 OUTSIDE';
+      const speedStatus = speed > 50 ? '⚠️ SPEEDING' : '';
+      console.log(`📡 ${CONFIG.trackerId}: ${lat.toFixed(4)}, ${lng.toFixed(4)} @ ${speed} km/h ${status} ${speedStatus}`);
+    }
+  });
+  
+  global.updateCount++;
+}
+
+// ─────────────────────────────────────────────────────────────
+// 🎛️ MQTT Event Handlers
+// ─────────────────────────────────────────────────────────────
+client.on('connect', () => {
+  console.log(`✅ Connected to MQTT broker at ${CONFIG.mqttUrl}`);
+  console.log(`🚗 Starting simulation: ${CONFIG.vehicleName} (${CONFIG.trackerId})`);
+  console.log(`📍 Start: ${CONFIG.startLat.toFixed(4)}, ${CONFIG.startLng.toFixed(4)}`);
+  console.log(`⚙️ Mode: ${CONFIG.testSpeeding ? 'SPEED TEST' : CONFIG.testBreach ? 'BREACH TEST' : 'NORMAL'}`);
+  console.log('─'.repeat(60));
+  
+  // Start publishing loop
+  publishLocation(); // Initial publish
+  setInterval(() => {
+    if (!CONFIG.testOffline || Math.random() > 0.1) { // 10% drop chance if testing offline
+      publishLocation();
+    }
+  }, CONFIG.updateIntervalMs);
+});
+
+client.on('error', (err) => {
+  console.error(`❌ MQTT Error: ${err.message}`);
+});
+
+client.on('close', () => {
+  console.log('🔌 MQTT connection closed');
+});
+
+client.on('reconnect', () => {
+  console.log('🔄 Reconnecting to MQTT...');
+});
+
+// ─────────────────────────────────────────────────────────────
+// 🛑 Graceful Shutdown
+// ─────────────────────────────────────────────────────────────
+process.on('SIGINT', () => {
+  console.log('\n👋 Shutting down simulator...');
+  client.end(() => {
+    console.log('✅ Disconnected');
+    process.exit(0);
+  });
+});

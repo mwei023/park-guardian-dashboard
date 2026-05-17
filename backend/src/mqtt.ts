@@ -314,7 +314,7 @@ async function handleSos(
 ): Promise<void> {
   const vehicleId = topic.split('/')[2];
 
-  let data: { lat?: number; lng?: number; timestamp?: string } = {};
+  let data: { lat?: number; lng?: number; timestamp?: string; vehicle_id?: string; trackerId?: string; speed?: number; heading?: number } = {};
   try {
     data = JSON.parse(message.toString()) as typeof data;
   } catch {
@@ -324,6 +324,7 @@ async function handleSos(
   const lat = data.lat ?? 0;
   const lng = data.lng ?? 0;
   const timestamp = data.timestamp ?? new Date().toISOString();
+
 
   console.log(`🆘 SOS from hardware device: ${vehicleId} @ ${lat}, ${lng}`);
 
@@ -347,15 +348,25 @@ async function handleSos(
     timestamp,
   });
 
+  console.log('📤 Emitting to frontend:', {
+    vehicleId: data.vehicle_id,
+    lat: data.lat,
+    lng: data.lng,
+  });
+
+  console.log('📤 Emitting to frontend:', {
+    vehicleId: data.vehicle_id ?? data.trackerId ?? vehicleId,
+    lat: data.lat,
+    lng: data.lng,
+  });
+
   io.emit('position_update', {
-    vehicleId,
-    lat,
-    lng,
-    speed:       0,
-    heading:     0,
-    timestamp,
-    insideFence: true,
-    sosActive:   true,
+    vehicleId: data.vehicle_id ?? data.trackerId ?? vehicleId,
+    lat: data.lat,
+    lng: data.lng,
+    speed: data.speed,
+    heading: data.heading,
+    timestamp: data.timestamp ?? timestamp,
   });
 }
 

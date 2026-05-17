@@ -55,6 +55,21 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const mockIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const socketRef = useRef<Socket | null>(null);
 
+  // Buffer high-frequency position updates to reduce rerenders
+  const pendingVehicleUpdatesRef = useRef<Map<string, Partial<Vehicle>>>(new Map());
+  const flushTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Clean up flush timer on unmount
+  useEffect(() => {
+    return () => {
+      if (flushTimerRef.current) clearInterval(flushTimerRef.current);
+      flushTimerRef.current = null;
+    };
+  }, []);
+
+
+
+
   // Switch to mock data on demand
   useEffect(() => {
     if (useMockData && vehicles.length === 0) {
@@ -88,102 +103,100 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       });
 
       // Listen for position updates from MQTT simulator (backend broadcasts as 'position_update')
-      socket.on('position_update', (data: { vehicleId: string; lat: number; lng: number; speed: number; heading: number; proximityWarning?: boolean; insideFence?: boolean }) => {
-        console.log('📡 Position update:', data.vehicleId, data.lat, data.lng);
-        setVehicles(prev => {
-          const idx = prev.findIndex(v => v.id === data.vehicleId);
-          
-          // If vehicle doesn't exist, create it from the incoming data
-          if (idx === -1) {
-            const newVehicle: Vehicle = {
-              id: data.vehicleId,
-              name: `${data.vehicleId}`,
-              lat: data.lat || 0,
-              lng: data.lng || 0,
-              speed: data.speed || 0,
-              heading: data.heading || 0,
-              status: 'normal',
-              speedViolation: false,
-              proximityWarning: data.proximityWarning || false,
-              insideFence: data.insideFence !== false,
-              lastUpdate: new Date().toISOString(),
-              online: true,
-            };
-            console.log('✅ New vehicle added:', newVehicle.id);
-            return [...prev, newVehicle];
-          }
-          
-          // Update existing vehicle
-          const updated = [...prev];
-          updated[idx] = {
-            ...updated[idx],
-            lat: data.lat,
-            lng: data.lng,
-            speed: data.speed,
-            heading: data.heading,
-            proximityWarning: data.proximityWarning || false,
-            insideFence: data.insideFence !== false,
-            lastUpdate: new Date().toISOString(),
-          };
-          return updated;
+      socket.on(
+        'position_update',
+        (data: {
+          vehicleId: string;
+          lat: number;
+          lng: number;
+          speed: number;
+          heading: number;
+          proximityWarning?: boolean;
+          insideFence?: boolean;
+        }) => {
+        // Buffer updates; flush at a fixed cadence to avoid rerender storms
+        const current = pendingVehicleUpdatesRef.current.get(data.vehicleId) ?? {};
+        pendingVehicleUpdatesRef.current.set(data.vehicleId, {
+          ...current,
+          id: data.vehicleId,
+          name: current.name ?? `${data.vehicleId}`,
+          lat: data.lat,
+          lng: data.lng,
+          speed: data.speed,
+          heading: data.heading,
+          proximityWarning: data.proximityWarning ?? false,
+          insideFence: (data.insideFence ?? true) !== false,
+          lastUpdate: new Date().toISOString(),
+          online: true,
         });
-      });
 
-      // Also listen for 'position' for backward compatibility
-      socket.on('position', (data: any) => {
-        console.log('📡 Position (legacy):', data);
-        setVehicles(prev => {
-          const vehicleId = data.vehicleId || data.trackerId;
-          const idx = prev.findIndex(v => v.id === vehicleId);
-          
-          if (idx === -1) {
-            const newVehicle: Vehicle = {
-              id: vehicleId,
-              name: `${vehicleId}`,
-              lat: data.lat || 0,
-              lng: data.lng || 0,
-              speed: data.speed || 0,
-              heading: data.heading || 0,
-              status: 'normal',
-              speedViolation: false,
-              proximityWarning: data.proximityWarning || false,
-              insideFence: data.insideFence !== false,
-              lastUpdate: new Date().toISOString(),
-              online: true,
-            };
-            return [...prev, newVehicle];
-          }
-          
-          const updated = [...prev];
-          updated[idx] = {
-            ...updated[idx],
-            lat: data.lat,
-            lng: data.lng,
-            speed: data.speed,
-            heading: data.heading,
-            proximityWarning: data.proximityWarning || false,
-            insideFence: data.insideFence !== false,
-            lastUpdate: new Date().toISOString(),
-          };
-          return updated;
-        });
-      });
-
-      // Listen for alerts
-      socket.on('alert', (alert: any) => {
-        setAlerts(prev => [alert, ...prev]);
-        if (alert.severity === 'critical') {
-          toast.error(`🚨 ${alert.vehicleName}: ${alert.message}`);
-        } else if (alert.severity === 'high') {
-          toast.warning(`⚠️ ${alert.vehicleName}: ${alert.message}`);
-        } else {
-          toast.info(`ℹ️ ${alert.vehicleName}: ${alert.message}`);
+        // Lazily start a single flush timer
+        if (!flushTimerRef.current) {
+          flushTimerRef.current = setInterval(() => {
+            setVehicles(prev => {
+              if (pendingVehicleUpdatesRef.current.size === 0) return prev;
+              const next = [...prev];
+              for (const [vehicleId, patch] of pendingVehicleUpdatesRef.current.entries()) {
+                const idx = next.findIndex(v => v.id === vehicleId);
+                if (idx === -1) {
+                  next.push({
+                    id: vehicleId,
+                    name: (patch.name as string) ?? `${vehicleId}`,
+                    lat: (patch.lat as number) ?? 0,
+                    lng: (patch.lng as number) ?? 0,
+                    speed: (patch.speed as number) ?? 0,
+                    heading: (patch.heading as number) ?? 0,
+                    status: 'normal',
+                    type: 'normal',
+                    speedViolation: false,
+                    proximityWarning: (patch.proximityWarning as boolean) ?? false,
+                    insideFence: (patch.insideFence as boolean) ?? true,
+                    lastUpdate: (patch.lastUpdate as string) ?? new Date().toISOString(),
+                    online: (patch.online as boolean) ?? true,
+                  });
+                } else {
+                  next[idx] = {
+                    ...next[idx],
+                    lat: (patch.lat as number) ?? next[idx].lat,
+                    lng: (patch.lng as number) ?? next[idx].lng,
+                    speed: (patch.speed as number) ?? next[idx].speed,
+                    heading: (patch.heading as number) ?? next[idx].heading,
+                    proximityWarning: (patch.proximityWarning as boolean) ?? next[idx].proximityWarning,
+                    insideFence: (patch.insideFence as boolean) ?? next[idx].insideFence,
+                    lastUpdate: (patch.lastUpdate as string) ?? next[idx].lastUpdate,
+                    online: (patch.online as boolean) ?? next[idx].online,
+                  };
+                }
+              }
+              pendingVehicleUpdatesRef.current.clear();
+              return next;
+            });
+          }, 250);
         }
       });
 
-      socket.on('error', (err: any) => {
+      // Also listen for 'position' for backward compatibility
+      // Disabled to avoid update storms; we rely on `position_update`.
+      // Disabled legacy handler; use `position_update` only.
+      socket.off('position');
+
+
+      // Listen for alerts
+      socket.on('alert', (alert: unknown) => {
+        setAlerts(prev => [alert as Alert, ...prev]);
+        if ((alert as Alert).severity === 'critical') {
+          toast.error(`🚨 ${(alert as Alert).vehicleName}: ${(alert as Alert).message}`);
+        } else if ((alert as Alert).severity === 'high') {
+          toast.warning(`⚠️ ${(alert as Alert).vehicleName}: ${(alert as Alert).message}`);
+        } else {
+          toast.info(`ℹ️ ${(alert as Alert).vehicleName}: ${(alert as Alert).message}`);
+        }
+      });
+
+
+      socket.on('error', (err: unknown) => {
         console.error('❌ Socket error:', err);
-        setConnectionStatus('error');
+        setConnectionStatus('disconnected');
       });
 
       socketRef.current = socket;
@@ -194,7 +207,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       };
     } catch (err) {
       console.error('❌ Failed to connect to backend:', err);
-      setConnectionStatus('error');
+      setConnectionStatus('disconnected');
     }
   }, [useMockData, backendUrl]);
 

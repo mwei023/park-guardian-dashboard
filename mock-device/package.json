@@ -1,0 +1,13 @@
+{
+  "name": "mock-device",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "GPS simulator for ParkSafe/Terrapath",
+  "main": "simulator.js",
+  "scripts": {
+    "start": "node simulator.js"
+  },
+  "dependencies": {
+    "mqtt": "^5.15.1"
+  }
+}
