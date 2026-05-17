@@ -1,6 +1,10 @@
 // mock-device/simulator.js
 import mqtt from 'mqtt';
 
+const BREACH_TEST = process.argv.includes('--breach');
+const SPEED_TEST = process.argv.includes('--speed');
+const SOS_TEST = process.argv.includes('--sos');
+
 // ─────────────────────────────────────────────────────────────
 // ⚙️ CONFIGURATION (Edit these values)
 // ─────────────────────────────────────────────────────────────
